@@ -20,4 +20,15 @@ The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Open 
 
 ## Automatic Android releases
 
-Every push to `main` builds a debug APK and publishes a GitHub release. The workflow increments the patch version from the highest `vMAJOR.MINOR.PATCH` tag; with no existing version tags, the first release is `v0.0.1` (from the `v0.0.0` baseline). The release tag and APK version name match; the Android version code increases with each workflow run.
+Every push to `main` builds a signed APK and publishes a GitHub release. Before the first release, configure these repository Actions secrets:
+
+- `ANDROID_KEYSTORE_BASE64`: base64-encoded Java keystore containing the app's long-lived signing key.
+- `ANDROID_KEYSTORE_PASSWORD`: keystore password.
+- `ANDROID_KEY_ALIAS`: key alias in the keystore.
+- `ANDROID_KEY_PASSWORD`: key password.
+
+Create a key with `keytool -genkeypair -v -keystore pocket-release.jks -alias pocket -keyalg RSA -keysize 2048 -validity 10000`. Encode it with `base64 -w 0 pocket-release.jks`, then add the encoded value and passwords as the repository secrets above. Keep the keystore and its passwords backed up securely; never commit them or rotate them, because every update must use the same signing key. The release workflow fails instead of publishing if signing is not configured.
+
+The previously published v0.0.1 and v0.0.2 APKs were signed with different temporary debug keys, so neither can be updated in place with the new release key. To install the first stable-key release, uninstall the old app and install the new APK; uninstalling clears its local data. Afterward, normal in-place updates with the same package ID and signing key retain the app's IndexedDB data. The app does not currently have an in-app data export feature. Local debug APKs use a different key and cannot update an installation from GitHub Releases.
+
+The workflow increments the patch version from the highest `vMAJOR.MINOR.PATCH` tag, and the Android version code increases with each workflow run. A Play Protect or unknown-source warning may still appear because the APK is installed outside an app store; signing provides update identity, not store verification.

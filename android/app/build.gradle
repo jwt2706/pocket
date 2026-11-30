@@ -2,6 +2,13 @@ apply plugin: 'com.android.application'
 
 def appVersionCode = project.findProperty("appVersionCode")?.toInteger() ?: 1
 def appVersionName = project.findProperty("appVersionName") ?: "0.0.1"
+def releaseSigningValues = [
+    storeFile: System.getenv("ANDROID_KEYSTORE_PATH"),
+    storePassword: System.getenv("ANDROID_KEYSTORE_PASSWORD"),
+    keyAlias: System.getenv("ANDROID_KEY_ALIAS"),
+    keyPassword: System.getenv("ANDROID_KEY_PASSWORD"),
+]
+def releaseSigningConfigured = releaseSigningValues.values().every { it }
 
 android {
     namespace = "com.jwt2706.pocket"
@@ -19,11 +26,31 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (releaseSigningConfigured) {
+                storeFile file(releaseSigningValues.storeFile)
+                storePassword releaseSigningValues.storePassword
+                keyAlias releaseSigningValues.keyAlias
+                keyPassword releaseSigningValues.keyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
+            signingConfig signingConfigs.release
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
+    }
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def releaseTasksRequested = taskGraph.allTasks.any {
+        it.project == project && it.name.toLowerCase().contains("release")
+    }
+    if (releaseTasksRequested && !releaseSigningConfigured) {
+        throw new GradleException("Release signing is not configured. See README.md.")
     }
 }
 
