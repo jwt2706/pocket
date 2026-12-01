@@ -10,6 +10,8 @@ const DATE_PLACEHOLDER = new Intl.DateTimeFormat(DATE_LOCALE, { year: 'numeric',
   new Date(2026, 5, 15)
 )
 
+export type TimeFormat = '12h' | '24h'
+
 function parseDateEntry(value: string): string | null {
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value.trim())
   let year: number
@@ -244,9 +246,13 @@ function parseTimeEntry(value: string): string | null {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
 }
 
-function formatTimeEntry(value: string): string {
+function formatTimeEntry(value: string, format: TimeFormat): string {
   const [hour, minute] = value.split(':').map(Number)
-  return new Date(2026, 0, 1, hour, minute).toLocaleTimeString(DATE_LOCALE, { hour: 'numeric', minute: '2-digit' })
+  return new Date(2026, 0, 1, hour, minute).toLocaleTimeString(DATE_LOCALE, {
+    hour: format === '12h' ? 'numeric' : '2-digit',
+    minute: '2-digit',
+    hourCycle: format === '12h' ? 'h12' : 'h23',
+  })
 }
 
 function storedTime(date: Date): string {
@@ -258,18 +264,25 @@ const QUICK_TIMES = Array.from({ length: 48 }, (_, index) => {
   const minute = index % 2 ? '30' : '00'
   return `${String(hour).padStart(2, '0')}:${minute}`
 })
-const TIME_PLACEHOLDER = formatTimeEntry('15:30')
-
-export function TimePicker({ value, onChange }: { value: string; onChange: (time: string) => void }) {
+export function TimePicker({
+  value,
+  onChange,
+  format,
+}: {
+  value: string
+  onChange: (time: string) => void
+  format: TimeFormat
+}) {
   const wrapper = useRef<HTMLDivElement>(null)
-  const [inputValue, setInputValue] = useState(value ? formatTimeEntry(value) : '')
+  const [inputValue, setInputValue] = useState(value ? formatTimeEntry(value, format) : '')
   const [open, setOpen] = useState(false)
   const [invalid, setInvalid] = useState(false)
+  const timePlaceholder = formatTimeEntry('15:30', format)
 
   useEffect(() => {
-    setInputValue(value ? formatTimeEntry(value) : '')
+    setInputValue(value ? formatTimeEntry(value, format) : '')
     setInvalid(false)
-  }, [value])
+  }, [value, format])
 
   useEffect(() => {
     if (!open) return
@@ -282,7 +295,7 @@ export function TimePicker({ value, onChange }: { value: string; onChange: (time
 
   function chooseTime(time: string) {
     onChange(time)
-    setInputValue(time ? formatTimeEntry(time) : '')
+    setInputValue(time ? formatTimeEntry(time, format) : '')
     setInvalid(false)
     setOpen(false)
   }
@@ -307,7 +320,7 @@ export function TimePicker({ value, onChange }: { value: string; onChange: (time
     const parsed = parseTimeEntry(inputValue)
     if (parsed) {
       onChange(parsed)
-      setInputValue(formatTimeEntry(parsed))
+      setInputValue(formatTimeEntry(parsed, format))
       setInvalid(false)
     } else {
       setInvalid(true)
@@ -330,7 +343,7 @@ export function TimePicker({ value, onChange }: { value: string; onChange: (time
           type="text"
           inputMode="text"
           value={inputValue}
-          placeholder={TIME_PLACEHOLDER}
+          placeholder={timePlaceholder}
           aria-label="Due time"
           aria-invalid={invalid}
           aria-describedby={invalid ? 'due-time-error' : undefined}
@@ -353,7 +366,7 @@ export function TimePicker({ value, onChange }: { value: string; onChange: (time
       </div>
       {invalid && (
         <span className="date-error" id="due-time-error">
-          Enter a valid time, like {TIME_PLACEHOLDER}.
+          Enter a valid time, like {timePlaceholder}.
         </span>
       )}
       {open && (
@@ -368,7 +381,7 @@ export function TimePicker({ value, onChange }: { value: string; onChange: (time
                 className={value === time ? 'selected' : ''}
                 onClick={() => chooseTime(time)}
               >
-                {formatTimeEntry(time)}
+                {formatTimeEntry(time, format)}
               </button>
             ))}
           </div>

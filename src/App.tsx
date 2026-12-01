@@ -14,7 +14,7 @@ import {
   type Priority,
 } from './utils/db'
 import ItemDetail from './components/ItemDetail'
-import { DatePicker, PriorityPicker, TimePicker } from './components/ItemFields'
+import { DatePicker, PriorityPicker, TimePicker, type TimeFormat } from './components/ItemFields'
 import ItemRow from './components/ItemRow'
 import { ConfirmDelete, ConfirmDeleteProject, ConfirmSettingsChanges } from './components/ConfirmDialogs'
 import Logo from './components/Logo'
@@ -26,6 +26,7 @@ type ViewTab = 'open' | 'done' | 'archived'
 
 const THEME_KEY = 'pocket-theme'
 const ACCENT_KEY = 'pocket-accent'
+const TIME_FORMAT_KEY = 'pocket-time-format'
 
 const ACCENT_OPTIONS = [
   { id: 'amber', name: 'Amber', light: '#e5a228', dark: '#f0b43c' },
@@ -43,6 +44,13 @@ type AccentId = (typeof ACCENT_OPTIONS)[number]['id']
 function readSavedAccent(): AccentId {
   const saved = window.localStorage.getItem(ACCENT_KEY)
   return ACCENT_OPTIONS.find((option) => option.id === saved)?.id ?? 'amber'
+}
+
+function readSavedTimeFormat(): TimeFormat {
+  const saved = window.localStorage.getItem(TIME_FORMAT_KEY)
+  if (saved === '12h' || saved === '24h') return saved
+  const hourCycle = new Intl.DateTimeFormat(navigator.language, { hour: 'numeric' }).resolvedOptions().hourCycle
+  return hourCycle === 'h11' || hourCycle === 'h12' ? '12h' : '24h'
 }
 
 function compareItemsByDueAndPriority(a: Item, b: Item): number {
@@ -71,6 +79,8 @@ export default function App() {
   const [savedAccent, setSavedAccent] = useState<AccentId>(readSavedAccent)
   const [darkMode, setDarkMode] = useState(savedDarkMode)
   const [accent, setAccent] = useState<AccentId>(savedAccent)
+  const [savedTimeFormat, setSavedTimeFormat] = useState<TimeFormat>(readSavedTimeFormat)
+  const [timeFormat, setTimeFormat] = useState<TimeFormat>(savedTimeFormat)
   const [fading, setFading] = useState<Set<string>>(new Set())
   const [undo, setUndo] = useState<Undo>(null)
   const [openUid, setOpenUid] = useState<string | null>(null)
@@ -167,7 +177,8 @@ export default function App() {
   }
   const projects = lists.filter((project) => !project.archivedAt)
   const archivedProjects = lists.filter((project) => !!project.archivedAt)
-  const settingsDirty = darkMode !== savedDarkMode || accent !== savedAccent
+  const settingsDirty =
+    darkMode !== savedDarkMode || accent !== savedAccent || timeFormat !== savedTimeFormat
   const inView = (id: string) => (i: Item) =>
     id === 'all' ? true : id === 'tasks' ? i.isTask : id === 'notes' ? !i.isTask : i.listId === id
   const count = (id: string) => live.filter((i) => !i.parentId && inView(id)(i) && !i.doneAt).length
@@ -197,8 +208,10 @@ export default function App() {
   function saveSettings() {
     window.localStorage.setItem(THEME_KEY, darkMode ? 'dark' : 'light')
     window.localStorage.setItem(ACCENT_KEY, accent)
+    window.localStorage.setItem(TIME_FORMAT_KEY, timeFormat)
     setSavedDarkMode(darkMode)
     setSavedAccent(accent)
+    setSavedTimeFormat(timeFormat)
 
     if (pendingView !== null) navigate(pendingView)
     setPendingView(null)
@@ -207,6 +220,7 @@ export default function App() {
   function discardSettings() {
     setDarkMode(savedDarkMode)
     setAccent(savedAccent)
+    setTimeFormat(savedTimeFormat)
     if (pendingView !== null) navigate(pendingView)
     setPendingView(null)
   }
@@ -532,6 +546,27 @@ export default function App() {
                 </button>
               ))}
             </div>
+            <h2 className="settings-subheading">Time format</h2>
+            <label className="setting-row">
+              <span>
+                <strong>Time format</strong>
+                <small>Choose how task times are displayed</small>
+              </span>
+              <select
+                value={timeFormat}
+                onChange={(event) => setTimeFormat(event.target.value === '12h' ? '12h' : '24h')}
+                aria-label="Time format"
+              >
+                <option value="12h">12-hour</option>
+                <option value="24h">24-hour</option>
+              </select>
+            </label>
+            <footer className="settings-footer">
+              <a href="https://github.com/jwt2706/pocket" target="_blank" rel="noreferrer">
+                Pocket on GitHub
+              </a>
+              <span>© {new Date().getFullYear()} jwt2706</span>
+            </footer>
           </section>
         ) : (
           <>
@@ -665,7 +700,7 @@ export default function App() {
                       {captureDueDate && (
                         <div className="field">
                           <span>Time</span>
-                          <TimePicker value={captureDueTime} onChange={setCaptureDueTime} />
+                          <TimePicker value={captureDueTime} onChange={setCaptureDueTime} format={timeFormat} />
                         </div>
                       )}
                       <div className="field">
@@ -692,6 +727,7 @@ export default function App() {
           key={opened.uid}
           item={opened}
           lists={projectsForItem}
+          timeFormat={timeFormat}
           onClose={() => setOpenUid(null)}
           onOpenSubtask={setOpenUid}
         />

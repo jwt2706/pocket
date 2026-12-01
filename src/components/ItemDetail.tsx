@@ -4,34 +4,25 @@ import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { joinDue, splitDue } from '../utils/due'
 import { addSubtask, db, deleteItem, patch, type Item, type List, type Priority } from '../utils/db'
-import { DatePicker, PriorityPicker, TimePicker } from './ItemFields'
+import { DatePicker, PriorityPicker, TimePicker, type TimeFormat } from './ItemFields'
 import { ConfirmDelete } from './ConfirmDialogs'
-
-// Task fields that are dropped when the checkbox is turned off, kept for undo
-type Dropped = {
-  due: string | null
-  priority: Priority
-  doneAt: number | null
-  progress: number
-  progressFromSubtasks: boolean
-  parentId: string | null
-  childIds: string[]
-}
 
 export default function ItemDetail({
   item,
   lists,
+  timeFormat,
   onClose,
   onOpenSubtask,
 }: {
   item: Item
   lists: List[]
+  timeFormat: TimeFormat
   onClose: () => void
   onOpenSubtask: (uid: string) => void
 }) {
   const [title, setTitle] = useState(item.title)
   const [body, setBody] = useState(item.body)
-  const [isTask, setIsTask] = useState(item.isTask)
+  const isTask = item.isTask
   const [listId, setListId] = useState(item.listId ?? '')
   const [dueDate, setDueDate] = useState(() => splitDue(item.due).date)
   const [dueTime, setDueTime] = useState(() => splitDue(item.due).time)
@@ -39,12 +30,12 @@ export default function ItemDetail({
   const [progress, setProgress] = useState(item.progress)
   const [progressFromSubtasks, setProgressFromSubtasks] = useState(item.progressFromSubtasks)
   const [preview, setPreview] = useState(false)
-  const [dropped, setDropped] = useState<Dropped | null>(null)
   const [closing, setClosing] = useState(false)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
   const [subtaskTitle, setSubtaskTitle] = useState('')
   const [deleteSubtaskUid, setDeleteSubtaskUid] = useState<string | null>(null)
-  const droppedTimer = useRef<number | undefined>(undefined)
+  const [markdownFocused, setMarkdownFocused] = useState(false)
+  const [visibleViewport, setVisibleViewport] = useState<{ height: number; top: number } | null>(null)
   const projectPickerRef = useRef<HTMLDivElement>(null)
   const subtasks =
     useLiveQuery(
@@ -53,6 +44,19 @@ export default function ItemDetail({
     ) ?? []
 
   const close = useCallback(() => setClosing(true), [])
+
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!viewport) return
+    const updateViewport = () => setVisibleViewport({ height: viewport.height, top: viewport.offsetTop })
+    updateViewport()
+    viewport.addEventListener('resize', updateViewport)
+    viewport.addEventListener('scroll', updateViewport)
+    return () => {
+      viewport.removeEventListener('resize', updateViewport)
+      viewport.removeEventListener('scroll', updateViewport)
+    }
+  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -85,65 +89,6 @@ export default function ItemDetail({
     patch(item.uid, { priority: p })
   }
 
-  function setTask(on: boolean) {
-    setIsTask(on)
-    if (on) {
-      patch(item.uid, { isTask: true })
-      return
-    }
-    const kept: Dropped = {
-      due: joinDue(dueDate, dueTime),
-      priority,
-      doneAt: item.doneAt,
-      progress,
-      progressFromSubtasks,
-      parentId: item.parentId,
-      childIds: subtasks.map((subtask) => subtask.uid),
-    }
-    setDueDate('')
-    setDueTime('')
-    setPriority(0)
-    setProgress(0)
-    setProgressFromSubtasks(false)
-    patch(item.uid, {
-      isTask: false,
-      due: null,
-      priority: 0,
-      doneAt: null,
-      progress: 0,
-      progressFromSubtasks: false,
-      ...(item.parentId ? { parentId: null } : {}),
-    })
-    if (
-      kept.due ||
-      kept.priority ||
-      kept.doneAt ||
-      kept.progress ||
-      kept.progressFromSubtasks ||
-      kept.parentId ||
-      kept.childIds.length
-    ) {
-      setDropped(kept)
-      window.clearTimeout(droppedTimer.current)
-      droppedTimer.current = window.setTimeout(() => setDropped(null), 5000)
-    }
-  }
-
-  async function undoDrop() {
-    if (!dropped) return
-    const parts = splitDue(dropped.due)
-    const { childIds, ...restore } = dropped
-    setIsTask(true)
-    setDueDate(parts.date)
-    setDueTime(parts.time)
-    setPriority(dropped.priority)
-    setProgress(dropped.progress)
-    setProgressFromSubtasks(dropped.progressFromSubtasks)
-    patch(item.uid, { isTask: true, ...restore })
-    await Promise.all(childIds.map((uid) => patch(uid, { parentId: item.uid })))
-    setDropped(null)
-  }
-
   async function submitSubtask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     await addSubtask(item.uid, listId || null, subtaskTitle)
@@ -161,9 +106,14 @@ export default function ItemDetail({
 
   return (
     <div
-      className={`sheet${closing ? ' closing' : ''}`}
+      className={`sheet${closing ? ' closing' : ''}${markdownFocused ? ' markdown-focused' : ''}`}
       role="dialog"
       aria-label="Edit item"
+      style={
+        visibleViewport
+          ? { top: visibleViewport.top, height: visibleViewport.height, bottom: 'auto' }
+          : undefined
+      }
       onAnimationEnd={(e) => {
         if (closing && e.target === e.currentTarget) onClose()
       }}
@@ -190,7 +140,7 @@ export default function ItemDetail({
           {dueDate && (
             <div className="field time-field">
               <span>Time</span>
-              <TimePicker value={dueTime} onChange={(time) => saveDue(dueDate, time)} />
+              <TimePicker value={dueTime} onChange={(time) => saveDue(dueDate, time)} format={timeFormat} />
             </div>
           )}
           <div className="field priority-field">
@@ -289,13 +239,12 @@ export default function ItemDetail({
             }}
             placeholder="Write a note. Markdown works."
             aria-label="Note"
+            onFocus={() => setMarkdownFocused(true)}
+            onBlur={() => setMarkdownFocused(false)}
           />
         )}
       </section>
       <div className="bar">
-        <label>
-          <input type="checkbox" checked={isTask} onChange={(e) => setTask(e.target.checked)} /> Checkbox
-        </label>
         <div className="project-picker" ref={projectPickerRef}>
           <button
             type="button"
@@ -344,12 +293,6 @@ export default function ItemDetail({
         </div>
       </div>
 
-      {dropped && (
-        <div className="undo" role="status">
-          <span>Turned into a note</span>
-          <button onClick={undoDrop}>Undo</button>
-        </div>
-      )}
       {subtaskToDelete && (
         <ConfirmDelete
           item={subtaskToDelete}
