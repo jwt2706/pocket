@@ -15,10 +15,10 @@ import {
   type List,
   type Priority,
 } from './utils/db'
+import Dropdown from './components/Dropdown'
 import ItemDetail from './components/ItemDetail'
 import { DatePicker, PriorityPicker, TimePicker, type TimeFormat } from './components/ItemFields'
 import ItemRow from './components/ItemRow'
-import Dropdown from './components/Dropdown'
 import { ConfirmDelete, ConfirmDeleteProject, ConfirmSettingsChanges } from './components/ConfirmDialogs'
 import Logo from './components/Logo'
 import { joinDue } from './utils/due'
@@ -29,6 +29,12 @@ import {
   rescheduleDueFromToday,
   type QuickRescheduleInterval,
 } from './utils/reminders'
+import {
+  createOnDeviceSpeechRecognition,
+  installOnDeviceSpeechModel,
+  type LocalSpeechRecognition,
+} from './utils/speechRecognition'
+import { extractTaskDueFromText } from './utils/taskDueFromText'
 import './styles.css'
 
 type Undo = { uid: string; kind: 'done' | 'deleted'; relatedUids?: string[] } | null
@@ -39,6 +45,7 @@ const ACCENT_KEY = 'pocket-accent'
 const TIME_FORMAT_KEY = 'pocket-time-format'
 const QUICK_RESCHEDULE_KEY = 'pocket-quick-reschedule'
 const REMINDERS_ENABLED_KEY = 'pocket-reminders-enabled'
+const VOICE_INPUT_ENABLED_KEY = 'pocket-voice-input-enabled'
 const REMINDER_ACTION_TYPE = 'pocket-task-reminder'
 const WEB_REMINDER_HORIZON_MS = 20 * 24 * 60 * 60 * 1000
 
@@ -105,6 +112,12 @@ export default function App() {
   const [notificationPermission, setNotificationPermission] = useState<PermissionState | 'unavailable'>('prompt')
   const [reminderMessage, setReminderMessage] = useState('')
   const [reminderClock, setReminderClock] = useState(() => Date.now())
+  const [voiceInputEnabled, setVoiceInputEnabled] = useState(
+    () => window.localStorage.getItem(VOICE_INPUT_ENABLED_KEY) === 'true'
+  )
+  const [voiceInputSetup, setVoiceInputSetup] = useState(false)
+  const [voiceMessage, setVoiceMessage] = useState('')
+  const [voiceRecording, setVoiceRecording] = useState(false)
   const [fading, setFading] = useState<Set<string>>(new Set())
   const [undo, setUndo] = useState<Undo>(null)
   const [openUid, setOpenUid] = useState<string | null>(null)
@@ -123,6 +136,8 @@ export default function App() {
   const [captureDueDate, setCaptureDueDate] = useState('')
   const [captureDueTime, setCaptureDueTime] = useState('')
   const [capturePriority, setCapturePriority] = useState<Priority>(0)
+  const [dateConfirmationPending, setDateConfirmationPending] = useState(false)
+  const [captureNotice, setCaptureNotice] = useState('')
   const [text, setText] = useState('')
   const [newList, setNewList] = useState('')
   const [now, setNow] = useState(() => Date.now()) // for "Today" and overdue, refreshed every minute
@@ -134,6 +149,9 @@ export default function App() {
   const heldProjectUid = useRef<string | null>(null)
   const touchStart = useRef<{ x: number; y: number } | null>(null)
   const reminderSync = useRef<Promise<void>>(Promise.resolve())
+  const speechRecognition = useRef<LocalSpeechRecognition | null>(null)
+  const speechSetupId = useRef(0)
+  const speechStopRequested = useRef(false)
 
   useEffect(() => {
     if (!modeMenuOpen) return
@@ -437,6 +455,97 @@ export default function App() {
     setReminderMessage('')
   }
 
+  async function enableVoiceInput() {
+    const requestId = speechSetupId.current + 1
+    speechSetupId.current = requestId
+    setVoiceInputSetup(true)
+    setVoiceMessage('Preparing on-device speech recognition…')
+    try {
+      const installed = await installOnDeviceSpeechModel(navigator.language || 'en-US')
+      if (requestId !== speechSetupId.current) return
+      if (!installed) throw new Error('The offline speech model could not be installed.')
+      window.localStorage.setItem(VOICE_INPUT_ENABLED_KEY, 'true')
+      setVoiceInputEnabled(true)
+      setVoiceMessage('')
+    } catch (error) {
+      if (requestId !== speechSetupId.current) return
+      console.error('Unable to prepare on-device speech recognition', error)
+      setVoiceMessage(
+        error instanceof Error && error.message.includes('not supported')
+          ? error.message
+          : 'Could not prepare on-device speech recognition. Check your connection and try again.'
+      )
+    } finally {
+      if (requestId === speechSetupId.current) setVoiceInputSetup(false)
+    }
+  }
+
+  function disableVoiceInput() {
+    speechSetupId.current += 1
+    stopVoiceCapture()
+    setVoiceRecording(false)
+    setVoiceInputSetup(false)
+    setVoiceInputEnabled(false)
+    setVoiceMessage('')
+    window.localStorage.setItem(VOICE_INPUT_ENABLED_KEY, 'false')
+  }
+
+  function startVoiceCapture() {
+    if (!voiceInputEnabled || speechRecognition.current) return
+    try {
+      const recognition = createOnDeviceSpeechRecognition(navigator.language || 'en-US')
+      recognition.onresult = (event) => {
+        let transcript = ''
+        for (let index = 0; index < event.results.length; index += 1) {
+          transcript += event.results[index]?.[0]?.transcript ?? ''
+        }
+        setText(transcript)
+      }
+      recognition.onerror = (event) => {
+        console.error('On-device speech recognition failed', event.error)
+        setVoiceMessage(
+          event.error === 'not-allowed' || event.error === 'audio-capture'
+            ? 'Allow microphone access to use voice input.'
+            : event.error === 'language-not-supported' ||
+                event.error === 'language-unavailable' ||
+                event.error === 'service-not-allowed'
+              ? 'The on-device speech model is unavailable for this language.'
+              : 'Voice recognition failed. Please try again.'
+        )
+      }
+      recognition.onend = () => {
+        speechRecognition.current = null
+        speechStopRequested.current = false
+        setVoiceRecording(false)
+      }
+      speechRecognition.current = recognition
+      speechStopRequested.current = false
+      setVoiceMessage('')
+      setVoiceRecording(true)
+      recognition.start()
+    } catch (error) {
+      console.error('Unable to start on-device speech recognition', error)
+      speechRecognition.current = null
+      speechStopRequested.current = false
+      setVoiceRecording(false)
+      setVoiceMessage('Could not start voice recognition. Check microphone access and try again.')
+    }
+  }
+
+  function stopVoiceCapture() {
+    if (!speechRecognition.current || speechStopRequested.current) return
+    speechStopRequested.current = true
+    try {
+      speechRecognition.current.stop()
+    } catch (error) {
+      console.error('Unable to stop on-device speech recognition', error)
+      speechRecognition.current = null
+      speechStopRequested.current = false
+      setVoiceRecording(false)
+      setVoiceMessage('Could not stop voice recognition. Please try again.')
+    }
+  }
+
   function discardSettings() {
     setDarkMode(savedDarkMode)
     setAccent(savedAccent)
@@ -520,6 +629,23 @@ export default function App() {
   }
 
   async function submit() {
+    if (asTask && !dateConfirmationPending) {
+      const detectedDue = extractTaskDueFromText(text)
+      if (detectedDue) {
+        setText(detectedDue.text)
+        setCaptureDueDate(detectedDue.date)
+        setCaptureDueTime(detectedDue.time)
+        setCaptureDetailsOpen(true)
+        setDateConfirmationPending(true)
+        setCaptureNotice(
+          detectedDue.text
+            ? 'Due date added. Review it, then send again to confirm.'
+            : 'Add a task name, then send again to confirm.'
+        )
+        return
+      }
+    }
+
     await addItem(text, asTask, currentList ? currentList.uid : null, {
       body: captureBody,
       due: joinDue(captureDueDate, captureDueTime),
@@ -530,7 +656,10 @@ export default function App() {
     setCaptureDueDate('')
     setCaptureDueTime('')
     setCapturePriority(0)
+    setDateConfirmationPending(false)
+    setCaptureNotice('')
     setCaptureDetailsOpen(false)
+    setVoiceMessage('')
     setViewTab('open') // so the new item is visible
   }
 
@@ -784,6 +913,28 @@ export default function App() {
                 />
               </label>
             </section>
+            <section className="settings-section" aria-labelledby="voice-input-heading">
+              <h2 id="voice-input-heading">Voice Input</h2>
+              <p className="setting-description">Transcribed on-device. A language model may download the first time.</p>
+              <label className="setting-row">
+                <span>
+                  <strong>Voice input</strong>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={voiceInputEnabled}
+                  disabled={voiceInputSetup}
+                  onChange={(event) => {
+                    if (event.target.checked) void enableVoiceInput()
+                    else disableVoiceInput()
+                  }}
+                  aria-label="Voice input"
+                />
+                <span className="setting-switch" aria-hidden="true" />
+              </label>
+              {voiceMessage && <p className="voice-status" role="status">{voiceMessage}</p>}
+            </section>
             <section className="settings-section" aria-labelledby="reminders-heading">
               <h2 id="reminders-heading">Task Reminders</h2>
               <label className="setting-row">
@@ -914,6 +1065,12 @@ export default function App() {
                           setAsTask(false)
                           setModeMenuOpen(false)
                           setCaptureDetailsOpen(false)
+                          if (dateConfirmationPending) {
+                            setCaptureDueDate('')
+                            setCaptureDueTime('')
+                            setDateConfirmationPending(false)
+                            setCaptureNotice('')
+                          }
                         }}
                       >
                         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -927,7 +1084,18 @@ export default function App() {
               </div>
               <input
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(event) => {
+                  if (speechRecognition.current) stopVoiceCapture()
+                  setText(event.target.value)
+                  setVoiceMessage('')
+                  if (dateConfirmationPending) {
+                    setCaptureNotice(
+                      event.target.value.trim()
+                        ? 'Due date added. Review it, then send again to confirm.'
+                        : 'Add a task name, then send again to confirm.'
+                    )
+                  }
+                }}
                 placeholder={asTask ? 'Add a task' : 'Add a note'}
                 aria-label="Add an item"
                 autoFocus={fine}
@@ -982,11 +1150,54 @@ export default function App() {
                   )}
                 </div>
               )}
-              <button type="submit" className="submit-item" aria-label="Add item" disabled={!text.trim()}>
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 19V5M6 11l6-6 6 6" />
-                </svg>
-              </button>
+              {voiceInputEnabled && (!text.length || voiceRecording) ? (
+                <button
+                  type="button"
+                  className={`submit-item voice-button${voiceRecording ? ' recording' : ''}`}
+                  aria-label={voiceRecording ? 'Release to finish voice input' : 'Hold to dictate'}
+                  title={voiceRecording ? 'Release to finish voice input' : 'Hold to dictate'}
+                  aria-pressed={voiceRecording}
+                  onPointerDown={(event) => {
+                    event.preventDefault()
+                    event.currentTarget.setPointerCapture(event.pointerId)
+                    startVoiceCapture()
+                  }}
+                  onPointerUp={stopVoiceCapture}
+                  onPointerCancel={stopVoiceCapture}
+                  onLostPointerCapture={stopVoiceCapture}
+                  onKeyDown={(event) => {
+                    if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
+                      event.preventDefault()
+                      startVoiceCapture()
+                    }
+                  }}
+                  onKeyUp={(event) => {
+                    if (event.key === ' ' || event.key === 'Enter') stopVoiceCapture()
+                  }}
+                  onContextMenu={(event) => event.preventDefault()}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="9" y="3" width="6" height="12" rx="3" />
+                    <path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-4 0h8" />
+                  </svg>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="submit-item"
+                  aria-label={dateConfirmationPending ? 'Confirm due date and add item' : 'Add item'}
+                  disabled={!text.trim()}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 19V5M6 11l6-6 6 6" />
+                  </svg>
+                </button>
+              )}
+              {(captureNotice || voiceMessage) && (
+                <p className="voice-status capture-status" role="status">
+                  {captureNotice || voiceMessage}
+                </p>
+              )}
             </form>
             )}
           </>

@@ -226,6 +226,17 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
 .submit-item { background: var(--thread); color: var(--ink); }
 .submit-item svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .submit-item:disabled { opacity: .45; cursor: default; }
+.voice-button { touch-action: none; -webkit-user-select: none; user-select: none; }
+.voice-button.recording { background: var(--due-urgent); color: var(--paper); }
+.voice-status {
+  margin: 0; color: var(--muted); font-size: .85rem;
+}
+.capture .voice-status {
+  position: absolute; right: 12px; bottom: calc(100% + 8px); left: 12px; margin: 0; padding: 9px 12px;
+  border: 1px solid var(--rule); border-radius: 10px; background: var(--side); color: var(--ink);
+  box-shadow: 0 4px 16px rgb(0 0 0 / .1);
+}
+.setting-description { margin: 0; color: var(--muted); font-size: .85rem; }
 .fields .progress-auto input, .fields .progress-field input[type='range'] { padding: 0; border: 0; }
 .capture input { flex: 1; min-width: 0; font: inherit; color: inherit; background: transparent; border: 0; padding: 14px 0; }
 .capture input:focus { outline: none; }
