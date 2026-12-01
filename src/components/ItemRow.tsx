@@ -10,11 +10,12 @@ type ItemRowProps = {
   now: number
   leaving: boolean
   onToggle: () => void
+  onArchive: () => void
   onOpen: () => void
   onAskDelete: () => void
 }
 
-export default function ItemRow({ item, now, leaving, onToggle, onOpen, onAskDelete }: ItemRowProps) {
+export default function ItemRow({ item, now, leaving, onToggle, onArchive, onOpen, onAskDelete }: ItemRowProps) {
   const timer = useRef<number | undefined>(undefined)
   const origin = useRef<{ x: number; y: number } | null>(null)
   const held = useRef(false)
@@ -36,7 +37,9 @@ export default function ItemRow({ item, now, leaving, onToggle, onOpen, onAskDel
   const priority: Priority = item.isTask ? item.priority : 0
 
   return (
-    <li className={`slot${item.doneAt ? ' done' : ''}${leaving ? ' leaving' : ''}`}>
+    <li
+      className={`slot${item.isTask && item.doneAt ? ' done' : ''}${!item.isTask && item.doneAt ? ' archived' : ''}${leaving ? ' leaving' : ''}`}
+    >
       <div
         className="row"
         onPointerDown={(e) => {
@@ -101,6 +104,22 @@ export default function ItemRow({ item, now, leaving, onToggle, onOpen, onAskDel
             </span>
           )}
         </button>
+        {!item.isTask && (
+          <button
+            className="archive-toggle"
+            aria-label={item.doneAt ? 'Restore note from archive' : 'Archive note'}
+            title={item.doneAt ? 'Restore note' : 'Archive note'}
+            onClick={onArchive}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              {item.doneAt ? (
+                <path d="M4 7h16M6 7v12h12V7M9 11l3-3 3 3M12 8v7" />
+              ) : (
+                <path d="M4 7h16M6 7v12h12V7M9 11h6M10 15h4M8 4h8" />
+              )}
+            </svg>
+          </button>
+        )}
       </div>
     </li>
   )

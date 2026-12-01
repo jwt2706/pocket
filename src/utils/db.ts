@@ -107,8 +107,14 @@ export async function addList(name: string) {
   return uid
 }
 
-export async function removeList(uid: string) {
+export async function removeList(uid: string, deleteItems = false) {
   const t = Date.now()
-  await db.items.where('listId').equals(uid).modify({ listId: null, updatedAt: t })
-  await db.lists.update(uid, { deletedAt: t, updatedAt: t })
+  await db.transaction('rw', db.items, db.lists, async () => {
+    if (deleteItems) {
+      await db.items.where('listId').equals(uid).modify({ deletedAt: t, updatedAt: t })
+    } else {
+      await db.items.where('listId').equals(uid).modify({ listId: null, updatedAt: t })
+    }
+    await db.lists.update(uid, { deletedAt: t, updatedAt: t })
+  })
 }

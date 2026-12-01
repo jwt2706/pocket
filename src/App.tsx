@@ -12,12 +12,12 @@ import {
 } from './utils/db'
 import ItemDetail from './components/ItemDetail'
 import ItemRow from './components/ItemRow'
-import { ConfirmDelete, ConfirmSettingsChanges } from './components/ConfirmDialogs'
+import { ConfirmDelete, ConfirmDeleteProject, ConfirmSettingsChanges } from './components/ConfirmDialogs'
 import Logo from './components/Logo'
 import './styles.css'
 
 type Undo = { uid: string; kind: 'done' | 'deleted' } | null
-type AllTab = 'open' | 'done'
+type ViewTab = 'open' | 'done' | 'archived'
 
 const THEME_KEY = 'pocket-theme'
 const ACCENT_KEY = 'pocket-accent'
@@ -43,11 +43,10 @@ function readSavedAccent(): AccentId {
 export default function App() {
   const items = useLiveQuery(() => db.items.filter((i) => !i.deletedAt).sortBy('createdAt'), [])
   const lists = useLiveQuery(() => db.lists.filter((l) => !l.deletedAt).sortBy('createdAt'), []) ?? []
-  const [view, setView] = useState('all') // 'all' | 'notes' | list uid
+  const [view, setView] = useState('all') // 'all' | 'tasks' | 'notes' | project uid
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pendingView, setPendingView] = useState<string | null>(null)
-  const [allTab, setAllTab] = useState<AllTab>('open') // tabs in the All view
-  const [showDone, setShowDone] = useState(false) // completed section at the bottom of a list
+  const [viewTab, setViewTab] = useState<ViewTab>('open')
   const [navOpen, setNavOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [savedDarkMode, setSavedDarkMode] = useState(() => {
@@ -61,6 +60,7 @@ export default function App() {
   const [undo, setUndo] = useState<Undo>(null)
   const [openUid, setOpenUid] = useState<string | null>(null)
   const [confirmUid, setConfirmUid] = useState<string | null>(null)
+  const [deleteProjectUid, setDeleteProjectUid] = useState<string | null>(null)
   const [asTask, setAsTask] = useState(DEFAULT_IS_TASK)
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const [text, setText] = useState('')
@@ -108,15 +108,16 @@ export default function App() {
   const live = items ?? []
   const settingsDirty = darkMode !== savedDarkMode || accent !== savedAccent
   const inView = (id: string) => (i: Item) =>
-    id === 'all' ? true : id === 'notes' ? !i.isTask : i.listId === id
+    id === 'all' ? true : id === 'tasks' ? i.isTask : id === 'notes' ? !i.isTask : i.listId === id
   const count = (id: string) => live.filter((i) => inView(id)(i) && !i.doneAt).length
   const currentList = lists.find((l) => l.uid === view)
-  const title = view === 'all' ? 'All' : view === 'notes' ? 'Notes' : currentList?.name ?? 'All'
+  const title =
+    view === 'all' ? 'All' : view === 'tasks' ? 'Tasks' : view === 'notes' ? 'Notes' : currentList?.name ?? 'All'
 
   function navigate(id: string) {
     setView(id)
     setSettingsOpen(false)
-    setAllTab('open')
+    setViewTab('open')
     setAsTask(id === 'notes' ? false : DEFAULT_IS_TASK)
     setNavOpen(false)
   }
@@ -207,7 +208,7 @@ export default function App() {
   async function submit() {
     await addItem(text, asTask, currentList ? currentList.uid : null)
     setText('')
-    setAllTab('open') // so the new item is visible
+    setViewTab('open') // so the new item is visible
   }
 
   async function submitList() {
@@ -220,21 +221,26 @@ export default function App() {
   const doneItems = live
     .filter((i) => inView(view)(i) && i.isTask && i.doneAt && !fading.has(i.uid))
     .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)) // most recently completed first
-  const doneTab = view === 'all' && allTab === 'done'
-  const shown = doneTab ? doneItems : openItems
-  const doneSection = !!currentList && doneItems.length > 0
+  const archivedItems = live
+    .filter((i) => inView(view)(i) && !i.isTask && i.doneAt && !fading.has(i.uid))
+    .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0))
+  const shown = viewTab === 'done' ? doneItems : viewTab === 'archived' ? archivedItems : openItems
 
   let empty = ''
   if (items) {
-    if (doneTab) {
+    if (viewTab === 'done') {
       if (doneItems.length === 0) empty = 'Nothing completed yet.'
+    } else if (viewTab === 'archived') {
+      if (archivedItems.length === 0) empty = 'Nothing archived yet.'
     } else if (openItems.length === 0) {
-      empty = doneItems.length ? 'All done.' : 'Empty for now. Add something below.'
+      empty =
+        doneItems.length ? 'All done.' : view === 'notes' && archivedItems.length ? 'Nothing active.' : 'Empty for now. Add something below.'
     }
   }
 
   const opened = live.find((i) => i.uid === openUid)
   const confirming = live.find((i) => i.uid === confirmUid)
+  const projectToDelete = lists.find((l) => l.uid === deleteProjectUid)
   const fine = window.matchMedia('(pointer: fine)').matches
 
   const row = (i: Item) => (
@@ -244,6 +250,7 @@ export default function App() {
       now={now}
       leaving={fading.has(i.uid)}
       onToggle={() => toggle(i)}
+      onArchive={() => patch(i.uid, { doneAt: i.doneAt ? null : Date.now() })}
       onOpen={() => setOpenUid(i.uid)}
       onAskDelete={() => setConfirmUid(i.uid)}
     />
@@ -271,7 +278,7 @@ export default function App() {
         if (navOpen && deltaX < 0) setNavOpen(false)
       }}
     >
-      <nav className={`nav${navOpen ? ' open' : ''}${sidebarCollapsed ? ' collapsed' : ''}`} aria-label="Views and lists">
+      <nav className={`nav${navOpen ? ' open' : ''}${sidebarCollapsed ? ' collapsed' : ''}`} aria-label="Views and projects">
         <div className="brand">
           <div className="brand-name">
             <Logo />
@@ -285,6 +292,9 @@ export default function App() {
         </div>
         <button className={view === 'all' ? 'on' : ''} onClick={() => go('all')}>
           All <small>{count('all') || ''}</small>
+        </button>
+        <button className={view === 'tasks' ? 'on' : ''} onClick={() => go('tasks')}>
+          Tasks <small>{count('tasks') || ''}</small>
         </button>
         <button className={view === 'notes' ? 'on' : ''} onClick={() => go('notes')}>
           Notes <small>{count('notes') || ''}</small>
@@ -300,8 +310,8 @@ export default function App() {
           value={newList}
           onChange={(e) => setNewList(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && submitList()}
-          placeholder="New list"
-          aria-label="New list"
+          placeholder="New project"
+          aria-label="New project"
         />
         <button
           className={`settings-link${settingsOpen ? ' on' : ''}`}
@@ -335,14 +345,8 @@ export default function App() {
             </button>
           )}
           {!settingsOpen && currentList && (
-            <button
-              className="quiet"
-              onClick={() => {
-                removeList(currentList.uid)
-                go('all')
-              }}
-            >
-              Delete list
+            <button className="quiet" onClick={() => setDeleteProjectUid(currentList.uid)}>
+              Delete project
             </button>
           )}
         </header>
@@ -386,32 +390,26 @@ export default function App() {
           </section>
         ) : (
           <>
-            {view === 'all' && (
+            {(view === 'all' || view === 'tasks' || view === 'notes' || currentList) && (
               <div className="tabs" role="tablist" aria-label="Filter">
-                <button role="tab" aria-selected={allTab === 'open'} onClick={() => setAllTab('open')}>
-                  To do
+                <button role="tab" aria-selected={viewTab === 'open'} onClick={() => setViewTab('open')}>
+                  {view === 'notes' ? 'Active' : 'To do'}
                 </button>
-                <button role="tab" aria-selected={allTab === 'done'} onClick={() => setAllTab('done')}>
-                  Completed <small>{doneItems.length || ''}</small>
-                </button>
+                {view === 'notes' ? (
+                  <button role="tab" aria-selected={viewTab === 'archived'} onClick={() => setViewTab('archived')}>
+                    Archived <small>{archivedItems.length || ''}</small>
+                  </button>
+                ) : (
+                  <button role="tab" aria-selected={viewTab === 'done'} onClick={() => setViewTab('done')}>
+                    Completed <small>{doneItems.length || ''}</small>
+                  </button>
+                )}
               </div>
             )}
 
             {empty && <p className="empty">{empty}</p>}
 
             <ul>{shown.map(row)}</ul>
-
-            {doneSection && (
-              <>
-                <button className="done-toggle" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
-                  <svg viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M6 4l4 4-4 4" />
-                  </svg>
-                  Completed <small>{doneItems.length}</small>
-                </button>
-                {showDone && <ul aria-label="Completed">{doneItems.map(row)}</ul>}
-              </>
-            )}
 
             <form
               className="capture"
@@ -495,6 +493,18 @@ export default function App() {
 
       {confirming && (
         <ConfirmDelete item={confirming} onCancel={() => setConfirmUid(null)} onConfirm={() => remove(confirming.uid)} />
+      )}
+
+      {projectToDelete && (
+        <ConfirmDeleteProject
+          projectName={projectToDelete.name}
+          onCancel={() => setDeleteProjectUid(null)}
+          onConfirm={async (deleteItems) => {
+            await removeList(projectToDelete.uid, deleteItems)
+            setDeleteProjectUid(null)
+            go('all')
+          }}
+        />
       )}
 
       {pendingView !== null && (

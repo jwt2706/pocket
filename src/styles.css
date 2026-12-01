@@ -112,7 +112,7 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
   header { padding-left: 28px; }
 }
 
-/* tabs in the All view: To do / Completed */
+/* status tabs */
 .tabs { display: flex; gap: 20px; margin-bottom: 4px; border-bottom: 1px solid var(--rule); }
 .tabs button { position: relative; padding: 8px 0 10px; color: var(--muted); }
 .tabs button[aria-selected='true'] { color: var(--ink); font-weight: 650; }
@@ -146,16 +146,15 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
 .done .box path { stroke-dashoffset: 0; }
 .done .title { color: var(--muted); }
 .done .title .text { text-decoration: line-through; }
+.archived .title { color: var(--muted); }
+.archive-toggle { display: grid; width: 40px; height: 40px; flex: none; place-items: center; border-radius: 8px; color: var(--muted); }
+.archive-toggle:hover { background: var(--side); color: var(--ink); }
+.archive-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 /* just checked off: slide out, gap closes */
 .slot.leaving { animation: out .3s ease .35s forwards; }
 @keyframes out { to { grid-template-rows: 0fr; opacity: 0; transform: translateX(24px); } }
 
 /* completed section at the bottom of a list */
-.done-toggle { display: flex; align-items: center; gap: 6px; margin-top: 20px; padding: 8px 0; color: var(--muted); font-size: .95rem; }
-.done-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s ease; }
-.done-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
-.done-toggle small { font-size: .85rem; }
-
 /* capture sits at the bottom, within thumb reach */
 .capture {
   position: fixed; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 8px;
@@ -198,6 +197,8 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
 .confirm { width: min(360px, 100%); padding: 20px 20px 12px; border-radius: 14px; background: var(--paper); box-shadow: 0 12px 40px rgb(0 0 0 / .2); animation: pop .15s ease; }
 .confirm h2 { margin: 0 0 6px; font-size: 1.1rem; font-weight: 650; letter-spacing: -.01em; }
 .confirm p { margin: 0; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.confirm-checkbox { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; color: var(--muted); font-size: .9rem; cursor: pointer; }
+.confirm-checkbox input { width: 18px; height: 18px; flex: none; margin: 2px 0 0; accent-color: var(--thread); }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .confirm-actions button { min-height: 44px; padding: 10px 14px; border-radius: 8px; }
 .confirm-actions .danger, .confirm-actions .primary { background: var(--ink); color: var(--paper); font-weight: 650; }
@@ -301,7 +302,7 @@ textarea, .preview { flex: 1; overflow: auto; padding: 0; font: inherit; color: 
   .sheet { animation-duration: .01ms; }
   .slot.leaving { animation: fade .3s ease .35s forwards; }
   @keyframes fade { to { opacity: 0; } }
-  .box path, .box rect, .done-toggle svg { transition: none; }
+  .box path, .box rect { transition: none; }
   .confirm-scrim, .confirm { animation: none; }
 }
 

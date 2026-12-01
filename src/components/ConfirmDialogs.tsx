@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import type { Item } from '../utils/db'
 
 export function ConfirmDelete({ item, onCancel, onConfirm }: { item: Item; onCancel: () => void; onConfirm: () => void }) {
@@ -25,6 +25,52 @@ export function ConfirmDelete({ item, onCancel, onConfirm }: { item: Item; onCan
             Cancel
           </button>
           <button className="danger" onClick={onConfirm}>
+            Delete
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function ConfirmDeleteProject({
+  projectName,
+  onCancel,
+  onConfirm,
+}: {
+  projectName: string
+  onCancel: () => void
+  onConfirm: (deleteItems: boolean) => void | Promise<void>
+}) {
+  const [deleteItems, setDeleteItems] = useState(false)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onCancel])
+
+  return (
+    <div className="confirm-scrim" onClick={onCancel}>
+      <div
+        className="confirm"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="project-confirm-title"
+        aria-describedby="project-confirm-text"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id="project-confirm-title">Delete this project?</h2>
+        <p id="project-confirm-text">{projectName}</p>
+        <label className="confirm-checkbox">
+          <input type="checkbox" checked={deleteItems} onChange={(e) => setDeleteItems(e.target.checked)} />
+          Also delete all tasks and notes in this project
+        </label>
+        <div className="confirm-actions">
+          <button autoFocus onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="danger" onClick={() => onConfirm(deleteItems)}>
             Delete
           </button>
         </div>

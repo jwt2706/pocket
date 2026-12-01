@@ -131,13 +131,13 @@ export default function ItemDetail({ item, lists, onClose }: { item: Item; lists
         </label>
         <select
           value={listId}
-          aria-label="List"
+          aria-label="Project"
           onChange={(e) => {
             setListId(e.target.value)
             patch(item.uid, { listId: e.target.value || null })
           }}
         >
-          <option value="">No list</option>
+          <option value="">No project</option>
           {lists.map((l) => (
             <option key={l.uid} value={l.uid}>
               {l.name}
