@@ -109,6 +109,7 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
 
 @media (max-width: 759px) {
   .edge-toggle.nav-open { display: none; }
+  header { padding-left: 28px; }
 }
 
 /* tabs in the All view: To do / Completed */
@@ -126,6 +127,8 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
 }
 .title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; padding: 14px 4px; transition: color .25s; }
 .title .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.description-indicator { display: grid; width: 16px; height: 16px; flex: none; place-items: center; color: var(--muted); }
+.description-indicator svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
 .meta { flex: none; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .85rem; }
 .due.late { color: var(--ink); font-weight: 600; }
 .due.late::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--thread); vertical-align: middle; }
@@ -160,6 +163,20 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
     calc(20px + env(safe-area-inset-left, 0px));
   background: var(--paper); border-top: 1px solid var(--rule);
 }
+.mode-picker { position: relative; flex: none; }
+.mode-toggle, .submit-item { display: grid; width: 44px; height: 44px; flex: none; place-items: center; border-radius: 9px; color: var(--muted); }
+.mode-toggle:hover, .submit-item:not(:disabled):hover { background: var(--side); color: var(--ink); }
+.mode-toggle svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.mode-menu {
+  position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 10; min-width: 144px; padding: 5px;
+  border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); box-shadow: 0 8px 24px rgb(0 0 0 / .16);
+}
+.mode-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 7px; text-align: left; }
+.mode-menu button:hover, .mode-menu button[aria-pressed='true'] { background: var(--side); }
+.mode-menu svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.submit-item { background: var(--thread); color: var(--ink); }
+.submit-item svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.submit-item:disabled { opacity: .45; cursor: default; }
 .capture input { flex: 1; min-width: 0; font: inherit; color: inherit; background: transparent; border: 0; padding: 14px 0; }
 .capture input:focus { outline: none; }
 .capture input::placeholder { color: var(--muted); }

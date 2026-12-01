@@ -80,6 +80,14 @@ export default function ItemRow({ item, now, leaving, onToggle, onOpen, onAskDel
           </button>
         )}
         <button className="title" onClick={onOpen}>
+          {item.body.trim() && (
+            <span className="description-indicator" aria-label="Has description" title="Has description">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3 2.5h6l4 4v7a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5z" />
+                <path d="M9 2.5v4h4M5.5 9h5M5.5 11.5h5" />
+              </svg>
+            </span>
+          )}
           <span className="text">{item.title}</span>
           {(due || priority > 0) && (
             <span className="meta">

@@ -62,10 +62,29 @@ export default function App() {
   const [openUid, setOpenUid] = useState<string | null>(null)
   const [confirmUid, setConfirmUid] = useState<string | null>(null)
   const [asTask, setAsTask] = useState(DEFAULT_IS_TASK)
+  const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const [text, setText] = useState('')
   const [newList, setNewList] = useState('')
   const [now, setNow] = useState(() => Date.now()) // for "Today" and overdue, refreshed every minute
   const undoTimer = useRef<number | undefined>(undefined)
+  const modePickerRef = useRef<HTMLDivElement>(null)
+  const touchStart = useRef<{ x: number; y: number } | null>(null)
+
+  useEffect(() => {
+    if (!modeMenuOpen) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!modePickerRef.current?.contains(event.target as Node)) setModeMenuOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setModeMenuOpen(false)
+    }
+    window.addEventListener('pointerdown', closeOnOutsideClick)
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      window.removeEventListener('pointerdown', closeOnOutsideClick)
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [modeMenuOpen])
 
   // Cold start check: time until the list is ready
   useEffect(() => {
@@ -231,7 +250,27 @@ export default function App() {
   )
 
   return (
-    <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+    <div
+      className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}
+      onTouchStart={(event) => {
+        if (window.matchMedia('(min-width: 760px)').matches) return
+        const touch = event.touches[0]
+        if (!touch) return
+        const inGestureArea = navOpen ? touch.clientX <= 264 : touch.clientX <= 36
+        touchStart.current = inGestureArea ? { x: touch.clientX, y: touch.clientY } : null
+      }}
+      onTouchEnd={(event) => {
+        const start = touchStart.current
+        touchStart.current = null
+        const touch = event.changedTouches[0]
+        if (!start || !touch) return
+        const deltaX = touch.clientX - start.x
+        const deltaY = touch.clientY - start.y
+        if (Math.abs(deltaX) < 60 || Math.abs(deltaX) < Math.abs(deltaY) * 1.25) return
+        if (!navOpen && deltaX > 0) setNavOpen(true)
+        if (navOpen && deltaX < 0) setNavOpen(false)
+      }}
+    >
       <nav className={`nav${navOpen ? ' open' : ''}${sidebarCollapsed ? ' collapsed' : ''}`} aria-label="Views and lists">
         <div className="brand">
           <div className="brand-name">
@@ -374,19 +413,80 @@ export default function App() {
               </>
             )}
 
-            <div className="capture">
+            <form
+              className="capture"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void submit()
+              }}
+            >
+              <div className="mode-picker" ref={modePickerRef}>
+                <button
+                  type="button"
+                  className="mode-toggle"
+                  onClick={() => setModeMenuOpen((open) => !open)}
+                  aria-label={`Item type: ${asTask ? 'Task' : 'Note'}`}
+                  aria-haspopup="true"
+                  aria-expanded={modeMenuOpen}
+                >
+                  {asTask ? (
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="4" y="4" width="16" height="16" rx="4" />
+                      <path d="m8 12 2.5 2.5L16 9" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20z" />
+                      <path d="M14 3.5V8h4M9 12h6M9 16h6" />
+                    </svg>
+                  )}
+                </button>
+                {modeMenuOpen && (
+                  <div className="mode-menu" aria-label="Choose task or note">
+                    <button
+                      type="button"
+                      aria-pressed={asTask}
+                      onClick={() => {
+                        setAsTask(true)
+                        setModeMenuOpen(false)
+                      }}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="4" y="4" width="16" height="16" rx="4" />
+                        <path d="m8 12 2.5 2.5L16 9" />
+                      </svg>
+                      Task
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={!asTask}
+                      onClick={() => {
+                        setAsTask(false)
+                        setModeMenuOpen(false)
+                      }}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20z" />
+                        <path d="M14 3.5V8h4M9 12h6M9 16h6" />
+                      </svg>
+                      Note
+                    </button>
+                  </div>
+                )}
+              </div>
               <input
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && submit()}
                 placeholder={asTask ? 'Add a task' : 'Add a note'}
                 aria-label="Add an item"
                 autoFocus={fine}
               />
-              <button className="quiet" onClick={() => setAsTask(!asTask)} aria-label="Switch between task and note">
-                {asTask ? 'Task' : 'Note'}
+              <button type="submit" className="submit-item" aria-label="Add item" disabled={!text.trim()}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 19V5M6 11l6-6 6 6" />
+                </svg>
               </button>
-            </div>
+            </form>
           </>
         )}
       </main>
