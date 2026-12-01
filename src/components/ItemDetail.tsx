@@ -168,9 +168,9 @@ export default function ItemDetail({
         if (closing && e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="bar">
+      <div className="bar editor-header">
         <button onClick={close}>Back</button>
-        <button onClick={() => setPreview(!preview)}>{preview ? 'Edit' : 'Preview'}</button>
+        <button onClick={close}>Save</button>
       </div>
       <input
         className="sheet-title"
@@ -273,19 +273,25 @@ export default function ItemDetail({
           </form>
         </section>
       )}
-      {preview ? (
-        <div className="preview" dangerouslySetInnerHTML={{ __html: html }} />
-      ) : (
-        <textarea
-          value={body}
-          onChange={(e) => {
-            setBody(e.target.value)
-            patch(item.uid, { body: e.target.value })
-          }}
-          placeholder="Write a note. Markdown works."
-          aria-label="Note"
-        />
-      )}
+      <section className="markdown-editor" aria-label="Markdown">
+        <div className="markdown-toolbar">
+          <span>Markdown</span>
+          <button onClick={() => setPreview(!preview)}>{preview ? 'Edit' : 'Preview'}</button>
+        </div>
+        {preview ? (
+          <div className="preview" dangerouslySetInnerHTML={{ __html: html }} />
+        ) : (
+          <textarea
+            value={body}
+            onChange={(e) => {
+              setBody(e.target.value)
+              patch(item.uid, { body: e.target.value })
+            }}
+            placeholder="Write a note. Markdown works."
+            aria-label="Note"
+          />
+        )}
+      </section>
       <div className="bar">
         <label>
           <input type="checkbox" checked={isTask} onChange={(e) => setTask(e.target.checked)} /> Checkbox

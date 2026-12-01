@@ -433,7 +433,7 @@ export default function App() {
         <button className={view === 'notes' ? 'on' : ''} onClick={() => go('notes')}>
           Notes <small>{count('notes') || ''}</small>
         </button>
-        {(projects.length > 0 || archivedProjects.length > 0) && <hr />}
+        {(projects.length > 0 || archivedProjects.length > 0) && <hr className="project-separator" />}
         {projects.map(projectRow)}
         {archivedProjects.length > 0 && (
           <div className="archived-projects">
