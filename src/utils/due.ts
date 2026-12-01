@@ -31,6 +31,10 @@ function dayDiff(date: Date, now: Date) {
   return Math.round((a - b) / DAY_MS)
 }
 
+export function daysUntilDue(due: string, now: number): number {
+  return dayDiff(toDate(due), new Date(now))
+}
+
 // "Today", "Tomorrow", "Tue", "Dec 4", "Jan 15, 2027", plus ", 3:00 PM" when a time is set
 export function formatDue(due: string, now: number): string {
   const d = toDate(due)

@@ -1,12 +1,31 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { Item } from '../utils/db'
 
-export function ConfirmDelete({ item, onCancel, onConfirm }: { item: Item; onCancel: () => void; onConfirm: () => void }) {
+export function ConfirmDelete({
+  item,
+  title,
+  description,
+  confirmLabel = 'Delete',
+  onCancel,
+  onConfirm,
+}: {
+  item?: Item
+  title?: string
+  description?: string
+  confirmLabel?: string
+  onCancel: () => void
+  onConfirm: () => void | Promise<void>
+}) {
+  const id = useId()
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onCancel])
+
+  const dialogTitle = title ?? (item ? `Delete this ${item.isTask ? 'task' : 'note'}?` : 'Delete this item?')
+  const dialogDescription = description ?? item?.title ?? ''
 
   return (
     <div className="confirm-scrim" onClick={onCancel}>
@@ -14,18 +33,18 @@ export function ConfirmDelete({ item, onCancel, onConfirm }: { item: Item; onCan
         className="confirm"
         role="alertdialog"
         aria-modal="true"
-        aria-labelledby="confirm-title"
-        aria-describedby="confirm-text"
+        aria-labelledby={`confirm-title-${id}`}
+        aria-describedby={`confirm-text-${id}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 id="confirm-title">Delete this {item.isTask ? 'task' : 'note'}?</h2>
-        <p id="confirm-text">{item.title}</p>
+        <h2 id={`confirm-title-${id}`}>{dialogTitle}</h2>
+        <p id={`confirm-text-${id}`}>{dialogDescription}</p>
         <div className="confirm-actions">
           <button autoFocus onClick={onCancel}>
             Cancel
           </button>
           <button className="danger" onClick={onConfirm}>
-            Delete
+            {confirmLabel}
           </button>
         </div>
       </div>
@@ -35,12 +54,16 @@ export function ConfirmDelete({ item, onCancel, onConfirm }: { item: Item; onCan
 
 export function ConfirmDeleteProject({
   projectName,
+  archived,
   onCancel,
-  onConfirm,
+  onArchive,
+  onDelete,
 }: {
   projectName: string
+  archived: boolean
   onCancel: () => void
-  onConfirm: (deleteItems: boolean) => void | Promise<void>
+  onArchive: (archiveItems: boolean) => void | Promise<void>
+  onDelete: (deleteItems: boolean) => void | Promise<void>
 }) {
   const [deleteItems, setDeleteItems] = useState(false)
 
@@ -60,17 +83,20 @@ export function ConfirmDeleteProject({
         aria-describedby="project-confirm-text"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 id="project-confirm-title">Delete this project?</h2>
+        <h2 id="project-confirm-title">{archived ? 'Restore this project?' : 'Archive this project?'}</h2>
         <p id="project-confirm-text">{projectName}</p>
         <label className="confirm-checkbox">
           <input type="checkbox" checked={deleteItems} onChange={(e) => setDeleteItems(e.target.checked)} />
-          Also delete all tasks and notes in this project
+          Also archive/delete all tasks and notes in this project
         </label>
         <div className="confirm-actions">
           <button autoFocus onClick={onCancel}>
             Cancel
           </button>
-          <button className="danger" onClick={() => onConfirm(deleteItems)}>
+          <button className="primary" onClick={() => onArchive(deleteItems)}>
+            {archived ? 'Restore' : 'Archive'}
+          </button>
+          <button className="danger" onClick={() => onDelete(deleteItems)}>
             Delete
           </button>
         </div>

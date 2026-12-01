@@ -32,6 +32,7 @@ export interface Item {
 export interface List {
   uid: string
   name: string
+  archivedAt: number | null
   createdAt: number
   updatedAt: number
   deletedAt: number | null
@@ -60,6 +61,19 @@ class AppDB extends Dexie {
           .modify((i) => {
             i.due ??= null
             i.priority ??= 0
+          })
+      )
+    this.version(4)
+      .stores({
+        items: 'uid, updatedAt, deletedAt, listId',
+        lists: 'uid, updatedAt, deletedAt',
+      })
+      .upgrade((tx) =>
+        tx
+          .table('lists')
+          .toCollection()
+          .modify((project) => {
+            project.archivedAt ??= null
           })
       )
   }
@@ -103,8 +117,25 @@ export async function addList(name: string) {
   if (!n) return null
   const t = Date.now()
   const uid = crypto.randomUUID()
-  await db.lists.add({ uid, name: n, createdAt: t, updatedAt: t, deletedAt: null })
+  await db.lists.add({ uid, name: n, archivedAt: null, createdAt: t, updatedAt: t, deletedAt: null })
   return uid
+}
+
+export async function archiveList(uid: string, archived: boolean, archiveItems = false) {
+  const t = Date.now()
+  await db.transaction('rw', db.items, db.lists, async () => {
+    if (archived && archiveItems) {
+      await db.items
+        .where('listId')
+        .equals(uid)
+        .and((item) => !item.deletedAt)
+        .modify((item) => {
+          item.doneAt ??= t
+          item.updatedAt = t
+        })
+    }
+    await db.lists.update(uid, { archivedAt: archived ? t : null, updatedAt: t })
+  })
 }
 
 export async function removeList(uid: string, deleteItems = false) {

@@ -19,15 +19,30 @@ export default function ItemDetail({ item, lists, onClose }: { item: Item; lists
   const [preview, setPreview] = useState(false)
   const [dropped, setDropped] = useState<Dropped | null>(null)
   const [closing, setClosing] = useState(false)
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false)
   const droppedTimer = useRef<number | undefined>(undefined)
+  const projectPickerRef = useRef<HTMLDivElement>(null)
 
   const close = useCallback(() => setClosing(true), [])
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (projectMenuOpen) setProjectMenuOpen(false)
+      else close()
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [close])
+  }, [close, projectMenuOpen])
+
+  useEffect(() => {
+    if (!projectMenuOpen) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!projectPickerRef.current?.contains(event.target as Node)) setProjectMenuOpen(false)
+    }
+    window.addEventListener('pointerdown', closeOnOutsideClick)
+    return () => window.removeEventListener('pointerdown', closeOnOutsideClick)
+  }, [projectMenuOpen])
 
   function saveDue(date: string, time: string) {
     const t = date ? time : ''
@@ -71,6 +86,7 @@ export default function ItemDetail({ item, lists, onClose }: { item: Item; lists
   }
 
   const html = preview ? DOMPurify.sanitize(marked.parse(body, { async: false }) as string) : ''
+  const projectName = lists.find((project) => project.uid === listId)?.name ?? 'No project'
 
   return (
     <div
@@ -129,21 +145,52 @@ export default function ItemDetail({ item, lists, onClose }: { item: Item; lists
         <label>
           <input type="checkbox" checked={isTask} onChange={(e) => setTask(e.target.checked)} /> Checkbox
         </label>
-        <select
-          value={listId}
-          aria-label="Project"
-          onChange={(e) => {
-            setListId(e.target.value)
-            patch(item.uid, { listId: e.target.value || null })
-          }}
-        >
-          <option value="">No project</option>
-          {lists.map((l) => (
-            <option key={l.uid} value={l.uid}>
-              {l.name}
-            </option>
-          ))}
-        </select>
+        <div className="project-picker" ref={projectPickerRef}>
+          <button
+            type="button"
+            className="project-picker-toggle"
+            aria-label={`Project: ${projectName}`}
+            aria-haspopup="listbox"
+            aria-expanded={projectMenuOpen}
+            onClick={() => setProjectMenuOpen((open) => !open)}
+          >
+            <span>{projectName}</span>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="m4 6 4 4 4-4" />
+            </svg>
+          </button>
+          {projectMenuOpen && (
+            <div className="project-picker-menu" role="listbox" aria-label="Choose a project">
+              <button
+                type="button"
+                role="option"
+                aria-selected={!listId}
+                onClick={() => {
+                  setListId('')
+                  patch(item.uid, { listId: null })
+                  setProjectMenuOpen(false)
+                }}
+              >
+                No project
+              </button>
+              {lists.map((project) => (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={listId === project.uid}
+                  key={project.uid}
+                  onClick={() => {
+                    setListId(project.uid)
+                    patch(item.uid, { listId: project.uid })
+                    setProjectMenuOpen(false)
+                  }}
+                >
+                  {project.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {dropped && (

@@ -4,6 +4,7 @@ import {
   db,
   addItem,
   addList,
+  archiveList,
   removeList,
   patch,
   DEFAULT_IS_TASK,
@@ -40,6 +41,16 @@ function readSavedAccent(): AccentId {
   return ACCENT_OPTIONS.find((option) => option.id === saved)?.id ?? 'amber'
 }
 
+function compareItemsByDueAndPriority(a: Item, b: Item): number {
+  if (a.isTask !== b.isTask) return a.isTask ? -1 : 1
+  if (!a.isTask) return a.createdAt - b.createdAt
+  return (
+    (a.due ?? '9999-99-99').localeCompare(b.due ?? '9999-99-99') ||
+    b.priority - a.priority ||
+    a.createdAt - b.createdAt
+  )
+}
+
 export default function App() {
   const items = useLiveQuery(() => db.items.filter((i) => !i.deletedAt).sortBy('createdAt'), [])
   const lists = useLiveQuery(() => db.lists.filter((l) => !l.deletedAt).sortBy('createdAt'), []) ?? []
@@ -61,6 +72,12 @@ export default function App() {
   const [openUid, setOpenUid] = useState<string | null>(null)
   const [confirmUid, setConfirmUid] = useState<string | null>(null)
   const [deleteProjectUid, setDeleteProjectUid] = useState<string | null>(null)
+  const [pendingProjectDelete, setPendingProjectDelete] = useState<{
+    uid: string
+    name: string
+    deleteItems: boolean
+  } | null>(null)
+  const [archivedProjectsOpen, setArchivedProjectsOpen] = useState(false)
   const [asTask, setAsTask] = useState(DEFAULT_IS_TASK)
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const [text, setText] = useState('')
@@ -68,6 +85,9 @@ export default function App() {
   const [now, setNow] = useState(() => Date.now()) // for "Today" and overdue, refreshed every minute
   const undoTimer = useRef<number | undefined>(undefined)
   const modePickerRef = useRef<HTMLDivElement>(null)
+  const projectHoldTimer = useRef<number | undefined>(undefined)
+  const projectHoldOrigin = useRef<{ x: number; y: number } | null>(null)
+  const heldProjectUid = useRef<string | null>(null)
   const touchStart = useRef<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
@@ -106,11 +126,14 @@ export default function App() {
   }, [darkMode, accent])
 
   const live = items ?? []
+  const projects = lists.filter((project) => !project.archivedAt)
+  const archivedProjects = lists.filter((project) => !!project.archivedAt)
   const settingsDirty = darkMode !== savedDarkMode || accent !== savedAccent
   const inView = (id: string) => (i: Item) =>
     id === 'all' ? true : id === 'tasks' ? i.isTask : id === 'notes' ? !i.isTask : i.listId === id
   const count = (id: string) => live.filter((i) => inView(id)(i) && !i.doneAt).length
   const currentList = lists.find((l) => l.uid === view)
+  const currentProjectArchived = !!currentList?.archivedAt
   const title =
     view === 'all' ? 'All' : view === 'tasks' ? 'Tasks' : view === 'notes' ? 'Notes' : currentList?.name ?? 'All'
 
@@ -120,6 +143,7 @@ export default function App() {
     setViewTab('open')
     setAsTask(id === 'notes' ? false : DEFAULT_IS_TASK)
     setNavOpen(false)
+    setOpenUid(null)
   }
 
   function go(id: string) {
@@ -158,6 +182,18 @@ export default function App() {
   function openSettings() {
     setSettingsOpen(true)
     setNavOpen(false)
+    setOpenUid(null)
+  }
+
+  function clearProjectHold() {
+    window.clearTimeout(projectHoldTimer.current)
+    projectHoldOrigin.current = null
+  }
+
+  async function setProjectArchived(uid: string, archived: boolean, archiveItems = false) {
+    await archiveList(uid, archived, archiveItems)
+    setDeleteProjectUid(null)
+    if (archived && view === uid) navigate('all')
   }
 
   function showUndo(u: Undo) {
@@ -217,10 +253,12 @@ export default function App() {
     if (uid) go(uid)
   }
 
-  const openItems = live.filter((i) => inView(view)(i) && (!i.doneAt || fading.has(i.uid)))
+  const openItems = live
+    .filter((i) => inView(view)(i) && (!i.doneAt || fading.has(i.uid)))
+    .sort(compareItemsByDueAndPriority)
   const doneItems = live
     .filter((i) => inView(view)(i) && i.isTask && i.doneAt && !fading.has(i.uid))
-    .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)) // most recently completed first
+    .sort(compareItemsByDueAndPriority)
   const archivedItems = live
     .filter((i) => inView(view)(i) && !i.isTask && i.doneAt && !fading.has(i.uid))
     .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0))
@@ -241,6 +279,9 @@ export default function App() {
   const opened = live.find((i) => i.uid === openUid)
   const confirming = live.find((i) => i.uid === confirmUid)
   const projectToDelete = lists.find((l) => l.uid === deleteProjectUid)
+  const projectsForItem = opened
+    ? lists.filter((project) => !project.archivedAt || project.uid === opened.listId)
+    : projects
   const fine = window.matchMedia('(pointer: fine)').matches
 
   const row = (i: Item) => (
@@ -256,9 +297,49 @@ export default function App() {
     />
   )
 
+  const projectRow = (project: List) => (
+    <div className="project-entry" key={project.uid}>
+      <button
+        className={`project-link${view === project.uid ? ' on' : ''}`}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return
+          clearProjectHold()
+          heldProjectUid.current = null
+          projectHoldOrigin.current = { x: event.clientX, y: event.clientY }
+          projectHoldTimer.current = window.setTimeout(() => {
+            heldProjectUid.current = project.uid
+            setDeleteProjectUid(project.uid)
+          }, 500)
+        }}
+        onPointerMove={(event) => {
+          const origin = projectHoldOrigin.current
+          if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 10) clearProjectHold()
+        }}
+        onPointerUp={clearProjectHold}
+        onPointerCancel={clearProjectHold}
+        onPointerLeave={clearProjectHold}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          clearProjectHold()
+          heldProjectUid.current = project.uid
+          setDeleteProjectUid(project.uid)
+        }}
+        onClick={() => {
+          if (heldProjectUid.current === project.uid) {
+            heldProjectUid.current = null
+            return
+          }
+          go(project.uid)
+        }}
+      >
+        {project.name} <small>{count(project.uid) || ''}</small>
+      </button>
+    </div>
+  )
+
   return (
     <div
-      className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}
+      className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}${opened ? ' item-open' : ''}`}
       onTouchStart={(event) => {
         if (window.matchMedia('(min-width: 760px)').matches) return
         const touch = event.touches[0]
@@ -299,12 +380,24 @@ export default function App() {
         <button className={view === 'notes' ? 'on' : ''} onClick={() => go('notes')}>
           Notes <small>{count('notes') || ''}</small>
         </button>
-        <hr />
-        {lists.map((l: List) => (
-          <button key={l.uid} className={view === l.uid ? 'on' : ''} onClick={() => go(l.uid)}>
-            {l.name} <small>{count(l.uid) || ''}</small>
-          </button>
-        ))}
+        {(projects.length > 0 || archivedProjects.length > 0) && <hr />}
+        {projects.length > 0 && <div className="nav-section-label">Projects</div>}
+        {projects.map(projectRow)}
+        {archivedProjects.length > 0 && (
+          <div className="archived-projects">
+            <button
+              className="nav-section-toggle"
+              aria-expanded={archivedProjectsOpen}
+              onClick={() => setArchivedProjectsOpen((open) => !open)}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m6 4 4 4-4 4" />
+              </svg>
+              Archived projects <small>{archivedProjects.length}</small>
+            </button>
+            {archivedProjectsOpen && archivedProjects.map(projectRow)}
+          </div>
+        )}
         <input
           className="new-list"
           value={newList}
@@ -411,44 +504,45 @@ export default function App() {
 
             <ul>{shown.map(row)}</ul>
 
-            <form
-              className="capture"
-              onSubmit={(event) => {
-                event.preventDefault()
-                void submit()
-              }}
-            >
-              <div className="mode-picker" ref={modePickerRef}>
-                <button
-                  type="button"
-                  className="mode-toggle"
-                  onClick={() => setModeMenuOpen((open) => !open)}
-                  aria-label={`Item type: ${asTask ? 'Task' : 'Note'}`}
-                  aria-haspopup="true"
-                  aria-expanded={modeMenuOpen}
-                >
-                  {asTask ? (
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <rect x="4" y="4" width="16" height="16" rx="4" />
-                      <path d="m8 12 2.5 2.5L16 9" />
-                    </svg>
-                  ) : (
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20z" />
-                      <path d="M14 3.5V8h4M9 12h6M9 16h6" />
-                    </svg>
-                  )}
-                </button>
-                {modeMenuOpen && (
-                  <div className="mode-menu" aria-label="Choose task or note">
-                    <button
-                      type="button"
-                      aria-pressed={asTask}
-                      onClick={() => {
-                        setAsTask(true)
-                        setModeMenuOpen(false)
-                      }}
-                    >
+            {!currentProjectArchived && (
+              <form
+                className="capture"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void submit()
+                }}
+              >
+                <div className="mode-picker" ref={modePickerRef}>
+                  <button
+                    type="button"
+                    className="mode-toggle"
+                    onClick={() => setModeMenuOpen((open) => !open)}
+                    aria-label={`Item type: ${asTask ? 'Task' : 'Note'}`}
+                    aria-haspopup="true"
+                    aria-expanded={modeMenuOpen}
+                  >
+                    {asTask ? (
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="4" y="4" width="16" height="16" rx="4" />
+                        <path d="m8 12 2.5 2.5L16 9" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20z" />
+                        <path d="M14 3.5V8h4M9 12h6M9 16h6" />
+                      </svg>
+                    )}
+                  </button>
+                  {modeMenuOpen && (
+                    <div className="mode-menu" aria-label="Choose task or note">
+                      <button
+                        type="button"
+                        aria-pressed={asTask}
+                        onClick={() => {
+                          setAsTask(true)
+                          setModeMenuOpen(false)
+                        }}
+                      >
                       <svg viewBox="0 0 24 24" aria-hidden="true">
                         <rect x="4" y="4" width="16" height="16" rx="4" />
                         <path d="m8 12 2.5 2.5L16 9" />
@@ -459,7 +553,7 @@ export default function App() {
                       type="button"
                       aria-pressed={!asTask}
                       onClick={() => {
-                        setAsTask(false)
+                          setAsTask(false)
                         setModeMenuOpen(false)
                       }}
                     >
@@ -484,12 +578,13 @@ export default function App() {
                   <path d="M12 19V5M6 11l6-6 6 6" />
                 </svg>
               </button>
-            </form>
+              </form>
+            )}
           </>
         )}
       </main>
 
-      {opened && <ItemDetail key={opened.uid} item={opened} lists={lists} onClose={() => setOpenUid(null)} />}
+      {opened && <ItemDetail key={opened.uid} item={opened} lists={projectsForItem} onClose={() => setOpenUid(null)} />}
 
       {confirming && (
         <ConfirmDelete item={confirming} onCancel={() => setConfirmUid(null)} onConfirm={() => remove(confirming.uid)} />
@@ -498,9 +593,30 @@ export default function App() {
       {projectToDelete && (
         <ConfirmDeleteProject
           projectName={projectToDelete.name}
+          archived={!!projectToDelete.archivedAt}
           onCancel={() => setDeleteProjectUid(null)}
-          onConfirm={async (deleteItems) => {
-            await removeList(projectToDelete.uid, deleteItems)
+          onDelete={async (deleteItems) => {
+            setPendingProjectDelete({
+              uid: projectToDelete.uid,
+              name: projectToDelete.name,
+              deleteItems,
+            })
+          }}
+          onArchive={(archiveItems) =>
+            setProjectArchived(projectToDelete.uid, !projectToDelete.archivedAt, archiveItems)
+          }
+        />
+      )}
+
+      {pendingProjectDelete && (
+        <ConfirmDelete
+          title="Delete this project permanently?"
+          description={`Deleting ${pendingProjectDelete.name}${pendingProjectDelete.deleteItems ? ' and its tasks and notes' : ''} cannot be undone.`}
+          confirmLabel="Delete permanently"
+          onCancel={() => setPendingProjectDelete(null)}
+          onConfirm={async () => {
+            await removeList(pendingProjectDelete.uid, pendingProjectDelete.deleteItems)
+            setPendingProjectDelete(null)
             setDeleteProjectUid(null)
             go('all')
           }}

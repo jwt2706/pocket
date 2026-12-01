@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { formatDue, isOverdue } from '../utils/due'
+import { daysUntilDue, formatDue } from '../utils/due'
 import type { Item, Priority } from '../utils/db'
 import PriorityMark from './PriorityMark'
 
@@ -33,7 +33,9 @@ export default function ItemRow({ item, now, leaving, onToggle, onArchive, onOpe
   }
 
   const due = item.isTask ? item.due : null
-  const late = !!due && !item.doneAt && isOverdue(due, now)
+  const daysLeft = due ? daysUntilDue(due, now) : null
+  const dueUrgency = !item.doneAt && daysLeft !== null ? (daysLeft <= 0 ? 'urgent' : daysLeft === 1 ? 'soon' : '') : ''
+  const late = dueUrgency === 'urgent' && daysLeft !== null && daysLeft < 0
   const priority: Priority = item.isTask ? item.priority : 0
 
   return (
@@ -95,7 +97,7 @@ export default function ItemRow({ item, now, leaving, onToggle, onArchive, onOpe
           {(due || priority > 0) && (
             <span className="meta">
               {due && (
-                <span className={`due${late ? ' late' : ''}`}>
+                <span className={`due${dueUrgency ? ` ${dueUrgency}` : ''}`}>
                   {late && <span className="sr-only">Overdue: </span>}
                   {formatDue(due, now)}
                 </span>
