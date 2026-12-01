@@ -18,6 +18,7 @@ import {
 import ItemDetail from './components/ItemDetail'
 import { DatePicker, PriorityPicker, TimePicker, type TimeFormat } from './components/ItemFields'
 import ItemRow from './components/ItemRow'
+import Dropdown from './components/Dropdown'
 import { ConfirmDelete, ConfirmDeleteProject, ConfirmSettingsChanges } from './components/ConfirmDialogs'
 import Logo from './components/Logo'
 import { joinDue } from './utils/due'
@@ -412,13 +413,8 @@ export default function App() {
         try {
           const exactStatus = await LocalNotifications.checkExactNotificationSetting()
           exactAlarmAllowed = exactStatus.exact_alarm === 'granted'
-          if (!exactAlarmAllowed) {
-            setReminderMessage('Allow Alarms & reminders access to get reminders at midnight.')
-            const updatedStatus = await LocalNotifications.changeExactNotificationSetting()
-            exactAlarmAllowed = updatedStatus.exact_alarm === 'granted'
-          }
         } catch (error) {
-          console.error('Unable to request exact alarm access', error)
+          console.error('Unable to check exact alarm access', error)
           exactAlarmAllowed = false
         }
       }
@@ -438,7 +434,7 @@ export default function App() {
   function disableTaskReminders() {
     window.localStorage.setItem(REMINDERS_ENABLED_KEY, 'false')
     setRemindersEnabled(false)
-    setReminderMessage('Task reminders are turned off.')
+    setReminderMessage('')
   }
 
   function discardSettings() {
@@ -737,98 +733,105 @@ export default function App() {
 
         {settingsOpen ? (
           <section className="settings" aria-label="Settings">
-            <h2>Appearance</h2>
-            <label className="setting-row">
-              <span>
-                <strong>Dark mode</strong>
-                <small>Use a darker color theme</small>
-              </span>
-              <input
-                type="checkbox"
-                role="switch"
-                checked={darkMode}
-                onChange={(e) => setDarkMode(e.target.checked)}
-                aria-label="Dark mode"
-              />
-              <span className="setting-switch" aria-hidden="true" />
-            </label>
-            <h2 className="settings-subheading">Accent color</h2>
-            <div className="accent-options" role="group" aria-label="Accent color">
-              {ACCENT_OPTIONS.map((option) => (
-                <button
-                  type="button"
-                  key={option.id}
-                  className={`accent-option${accent === option.id ? ' selected' : ''}`}
-                  aria-pressed={accent === option.id}
-                  onClick={() => setAccent(option.id)}
-                >
-                  <span
-                    className="accent-swatch"
-                    style={{ backgroundColor: darkMode ? option.dark : option.light }}
-                    aria-hidden="true"
-                  />
-                  {option.name}
-                </button>
-              ))}
-            </div>
-            <h2 className="settings-subheading">Time format</h2>
-            <label className="setting-row">
-              <span>
-                <strong>Time format</strong>
-                <small>Choose how task times are displayed</small>
-              </span>
-              <select
-                value={timeFormat}
-                onChange={(event) => setTimeFormat(event.target.value === '12h' ? '12h' : '24h')}
-                aria-label="Time format"
-              >
-                <option value="12h">12-hour</option>
-                <option value="24h">24-hour</option>
-              </select>
-            </label>
-            <h2 className="settings-subheading">Task reminders</h2>
-            <p className="setting-description">
-              Remind for every task with a due date at 12:00 AM local time the day before and on the due date. Android
-              notifications include Mark as done and reschedule actions. Browser notifications work while Pocket is
-              open.
-            </p>
-            <div className="reminder-setting">
-              <span>{remindersEnabled ? 'Task reminders are on' : 'Task reminders are off'}</span>
-              <button
-                type="button"
-                className="reminder-button"
-                disabled={!remindersEnabled && notificationPermission === 'unavailable'}
-                onClick={() => {
-                  if (remindersEnabled) disableTaskReminders()
-                  else void enableTaskReminders()
-                }}
-              >
-                {remindersEnabled ? 'Turn off reminders' : 'Enable reminders'}
-              </button>
-            </div>
-            {reminderMessage && <p className="reminder-status" role="status">{reminderMessage}</p>}
-            <h2 className="settings-subheading">Quick reschedule</h2>
-            <label className="setting-row">
-              <span>
-                <strong>Reschedule from today</strong>
-                <small>Move a reminded task’s due date from today</small>
-              </span>
-              <select
-                value={quickReschedule}
-                onChange={(event) => {
-                  const value = event.target.value
-                  if (value === 'day' || value === 'week' || value === 'month' || value === 'year') {
-                    setQuickReschedule(value)
-                  }
-                }}
-                aria-label="Quick reschedule interval"
-              >
-                <option value="day">1 day</option>
-                <option value="week">1 week</option>
-                <option value="month">1 month</option>
-                <option value="year">1 year</option>
-              </select>
-            </label>
+            <section className="settings-section" aria-labelledby="appearance-heading">
+              <h2 id="appearance-heading">Appearance</h2>
+              <label className="setting-row">
+                <span>
+                  <strong>Dark mode</strong>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={darkMode}
+                  onChange={(e) => setDarkMode(e.target.checked)}
+                  aria-label="Dark mode"
+                />
+                <span className="setting-switch" aria-hidden="true" />
+              </label>
+              <div className="setting-group">
+                <strong>Accent color</strong>
+                <div className="accent-options" role="group" aria-label="Accent color">
+                  {ACCENT_OPTIONS.map((option) => (
+                    <button
+                      type="button"
+                      key={option.id}
+                      className={`accent-option${accent === option.id ? ' selected' : ''}`}
+                      aria-pressed={accent === option.id}
+                      onClick={() => setAccent(option.id)}
+                    >
+                      <span
+                        className="accent-swatch"
+                        style={{ backgroundColor: darkMode ? option.dark : option.light }}
+                        aria-hidden="true"
+                      />
+                      {option.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="setting-row">
+                <span>
+                  <strong>Time format</strong>
+                </span>
+                <Dropdown
+                  value={timeFormat}
+                  onChange={(value) => setTimeFormat(value === '12h' ? '12h' : '24h')}
+                  ariaLabel="Time format"
+                  options={[
+                    { value: '12h', label: '12-hour' },
+                    { value: '24h', label: '24-hour' },
+                  ]}
+                />
+              </label>
+            </section>
+            <section className="settings-section" aria-labelledby="reminders-heading">
+              <h2 id="reminders-heading">Task Reminders</h2>
+              <label className="setting-row">
+                <span>
+                  <strong>Enabled</strong>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={remindersEnabled}
+                  disabled={!remindersEnabled && notificationPermission === 'unavailable'}
+                  onChange={(event) => {
+                    if (event.target.checked) void enableTaskReminders()
+                    else disableTaskReminders()
+                  }}
+                  aria-label="Enable task reminders"
+                />
+                <span className="setting-switch" aria-hidden="true" />
+              </label>
+              {remindersEnabled &&
+                notificationPermission !== 'granted' &&
+                notificationPermission !== 'unavailable' && (
+                  <button type="button" className="permission-action" onClick={() => void enableTaskReminders()}>
+                    Allow notifications
+                  </button>
+                )}
+              {reminderMessage && <p className="reminder-status" role="status">{reminderMessage}</p>}
+              <label className="setting-row">
+                <span>
+                  <strong>Reschedule after</strong>
+                </span>
+                <Dropdown
+                  value={quickReschedule}
+                  onChange={(value) => {
+                    if (value === 'day' || value === 'week' || value === 'month' || value === 'year') {
+                      setQuickReschedule(value)
+                    }
+                  }}
+                  ariaLabel="Quick reschedule interval"
+                  options={[
+                    { value: 'day', label: '1 day' },
+                    { value: 'week', label: '1 week' },
+                    { value: 'month', label: '1 month' },
+                    { value: 'year', label: '1 year' },
+                  ]}
+                />
+              </label>
+            </section>
             <footer className="settings-footer">
               <a href="https://github.com/jwt2706/pocket" target="_blank" rel="noreferrer">
                 Pocket on GitHub
