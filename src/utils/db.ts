@@ -19,6 +19,9 @@ export interface Item {
   body: string // Markdown
   isTask: boolean // true = has a checkbox
   listId: string | null // which list it lives in
+  parentId: string | null
+  progress: number
+  progressFromSubtasks: boolean
   // Deadline in local "floating" time, like iCalendar DUE without a time zone:
   // 'YYYY-MM-DD' for a date, 'YYYY-MM-DDTHH:MM' for a date with a time.
   due: string | null
@@ -76,6 +79,33 @@ class AppDB extends Dexie {
             project.archivedAt ??= null
           })
       )
+    this.version(5)
+      .stores({
+        items: 'uid, updatedAt, deletedAt, listId, parentId',
+        lists: 'uid, updatedAt, deletedAt',
+      })
+      .upgrade((tx) =>
+        tx
+          .table('items')
+          .toCollection()
+          .modify((item) => {
+            item.parentId ??= null
+          })
+      )
+    this.version(6)
+      .stores({
+        items: 'uid, updatedAt, deletedAt, listId, parentId',
+        lists: 'uid, updatedAt, deletedAt',
+      })
+      .upgrade((tx) =>
+        tx
+          .table('items')
+          .toCollection()
+          .modify((item) => {
+            item.progress ??= 0
+            item.progressFromSubtasks ??= false
+          })
+      )
   }
 }
 
@@ -84,7 +114,12 @@ export const db = new AppDB()
 // Quick-add default lives in one place so usability tests can change it
 export const DEFAULT_IS_TASK = true
 
-export async function addItem(raw: string, asTask: boolean, listId: string | null) {
+export async function addItem(
+  raw: string,
+  asTask: boolean,
+  listId: string | null,
+  details: { body?: string; due?: string | null; priority?: Priority } = {}
+) {
   let title = raw.trim()
   let isTask = asTask
   if (/^note:/i.test(title)) {
@@ -96,9 +131,34 @@ export async function addItem(raw: string, asTask: boolean, listId: string | nul
   await db.items.add({
     uid: crypto.randomUUID(),
     title,
-    body: '',
+    body: details.body?.trim() ?? '',
     isTask,
     listId,
+    parentId: null,
+    progress: 0,
+    progressFromSubtasks: false,
+    due: isTask ? (details.due ?? null) : null,
+    priority: isTask ? (details.priority ?? 0) : 0,
+    doneAt: null,
+    createdAt: t,
+    updatedAt: t,
+    deletedAt: null,
+  })
+}
+
+export async function addSubtask(parentId: string, listId: string | null, raw: string) {
+  const title = raw.trim()
+  if (!title) return
+  const t = Date.now()
+  await db.items.add({
+    uid: crypto.randomUUID(),
+    title,
+    body: '',
+    isTask: true,
+    listId,
+    parentId,
+    progress: 0,
+    progressFromSubtasks: false,
     due: null,
     priority: 0,
     doneAt: null,
@@ -108,8 +168,29 @@ export async function addItem(raw: string, asTask: boolean, listId: string | nul
   })
 }
 
-export function patch(uid: string, changes: Partial<Item>) {
-  return db.items.update(uid, { ...changes, updatedAt: Date.now() })
+export async function patch(uid: string, changes: Partial<Item>) {
+  const updatedAt = Date.now()
+  if (!('listId' in changes) && changes.isTask !== false) {
+    return db.items.update(uid, { ...changes, updatedAt })
+  }
+
+  await db.transaction('rw', db.items, async () => {
+    await db.items.update(uid, { ...changes, updatedAt })
+    const childChanges: Partial<Item> = { updatedAt }
+    if ('listId' in changes) childChanges.listId = changes.listId
+    if (changes.isTask === false) childChanges.parentId = null
+    await db.items.where('parentId').equals(uid).modify(childChanges)
+  })
+}
+
+export async function deleteItem(uid: string): Promise<string[]> {
+  const t = Date.now()
+  const children = await db.items.where('parentId').equals(uid).toArray()
+  await db.transaction('rw', db.items, async () => {
+    await db.items.where('parentId').equals(uid).modify({ parentId: null, updatedAt: t })
+    await db.items.update(uid, { deletedAt: t, updatedAt: t })
+  })
+  return children.map((child) => child.uid)
 }
 
 export async function addList(name: string) {

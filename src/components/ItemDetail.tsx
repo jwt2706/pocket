@@ -1,14 +1,34 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { joinDue, splitDue } from '../utils/due'
-import { patch, type Item, type List, type Priority } from '../utils/db'
+import { addSubtask, db, deleteItem, patch, type Item, type List, type Priority } from '../utils/db'
 import { DatePicker, PriorityPicker, TimePicker } from './ItemFields'
+import { ConfirmDelete } from './ConfirmDialogs'
 
 // Task fields that are dropped when the checkbox is turned off, kept for undo
-type Dropped = { due: string | null; priority: Priority; doneAt: number | null }
+type Dropped = {
+  due: string | null
+  priority: Priority
+  doneAt: number | null
+  progress: number
+  progressFromSubtasks: boolean
+  parentId: string | null
+  childIds: string[]
+}
 
-export default function ItemDetail({ item, lists, onClose }: { item: Item; lists: List[]; onClose: () => void }) {
+export default function ItemDetail({
+  item,
+  lists,
+  onClose,
+  onOpenSubtask,
+}: {
+  item: Item
+  lists: List[]
+  onClose: () => void
+  onOpenSubtask: (uid: string) => void
+}) {
   const [title, setTitle] = useState(item.title)
   const [body, setBody] = useState(item.body)
   const [isTask, setIsTask] = useState(item.isTask)
@@ -16,12 +36,21 @@ export default function ItemDetail({ item, lists, onClose }: { item: Item; lists
   const [dueDate, setDueDate] = useState(() => splitDue(item.due).date)
   const [dueTime, setDueTime] = useState(() => splitDue(item.due).time)
   const [priority, setPriority] = useState<Priority>(item.priority)
+  const [progress, setProgress] = useState(item.progress)
+  const [progressFromSubtasks, setProgressFromSubtasks] = useState(item.progressFromSubtasks)
   const [preview, setPreview] = useState(false)
   const [dropped, setDropped] = useState<Dropped | null>(null)
   const [closing, setClosing] = useState(false)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
+  const [subtaskTitle, setSubtaskTitle] = useState('')
+  const [deleteSubtaskUid, setDeleteSubtaskUid] = useState<string | null>(null)
   const droppedTimer = useRef<number | undefined>(undefined)
   const projectPickerRef = useRef<HTMLDivElement>(null)
+  const subtasks =
+    useLiveQuery(
+      () => db.items.where('parentId').equals(item.uid).filter((child) => !child.deletedAt).sortBy('createdAt'),
+      [item.uid]
+    ) ?? []
 
   const close = useCallback(() => setClosing(true), [])
 
@@ -62,31 +91,73 @@ export default function ItemDetail({ item, lists, onClose }: { item: Item; lists
       patch(item.uid, { isTask: true })
       return
     }
-    const kept: Dropped = { due: joinDue(dueDate, dueTime), priority, doneAt: item.doneAt }
+    const kept: Dropped = {
+      due: joinDue(dueDate, dueTime),
+      priority,
+      doneAt: item.doneAt,
+      progress,
+      progressFromSubtasks,
+      parentId: item.parentId,
+      childIds: subtasks.map((subtask) => subtask.uid),
+    }
     setDueDate('')
     setDueTime('')
     setPriority(0)
-    patch(item.uid, { isTask: false, due: null, priority: 0, doneAt: null })
-    if (kept.due || kept.priority || kept.doneAt) {
+    setProgress(0)
+    setProgressFromSubtasks(false)
+    patch(item.uid, {
+      isTask: false,
+      due: null,
+      priority: 0,
+      doneAt: null,
+      progress: 0,
+      progressFromSubtasks: false,
+      ...(item.parentId ? { parentId: null } : {}),
+    })
+    if (
+      kept.due ||
+      kept.priority ||
+      kept.doneAt ||
+      kept.progress ||
+      kept.progressFromSubtasks ||
+      kept.parentId ||
+      kept.childIds.length
+    ) {
       setDropped(kept)
       window.clearTimeout(droppedTimer.current)
       droppedTimer.current = window.setTimeout(() => setDropped(null), 5000)
     }
   }
 
-  function undoDrop() {
+  async function undoDrop() {
     if (!dropped) return
     const parts = splitDue(dropped.due)
+    const { childIds, ...restore } = dropped
     setIsTask(true)
     setDueDate(parts.date)
     setDueTime(parts.time)
     setPriority(dropped.priority)
-    patch(item.uid, { isTask: true, ...dropped })
+    setProgress(dropped.progress)
+    setProgressFromSubtasks(dropped.progressFromSubtasks)
+    patch(item.uid, { isTask: true, ...restore })
+    await Promise.all(childIds.map((uid) => patch(uid, { parentId: item.uid })))
     setDropped(null)
+  }
+
+  async function submitSubtask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    await addSubtask(item.uid, listId || null, subtaskTitle)
+    setSubtaskTitle('')
   }
 
   const html = preview ? DOMPurify.sanitize(marked.parse(body, { async: false }) as string) : ''
   const projectName = lists.find((project) => project.uid === listId)?.name ?? 'No project'
+  const subtaskToDelete = subtasks.find((subtask) => subtask.uid === deleteSubtaskUid)
+  const displayedProgress = progressFromSubtasks
+    ? subtasks.length
+      ? Math.round((subtasks.filter((subtask) => subtask.doneAt).length / subtasks.length) * 100)
+      : 0
+    : progress
 
   return (
     <div
@@ -126,7 +197,81 @@ export default function ItemDetail({ item, lists, onClose }: { item: Item; lists
             <span>Priority</span>
             <PriorityPicker value={priority} onChange={savePriority} />
           </div>
+          <div className="progress-field">
+            <label htmlFor="task-progress">Progress</label>
+            <input
+              id="task-progress"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value={displayedProgress}
+              disabled={progressFromSubtasks}
+              aria-valuetext={`${displayedProgress}%`}
+              onChange={(event) => {
+                const nextProgress = Number(event.target.value)
+                setProgress(nextProgress)
+                patch(item.uid, { progress: nextProgress })
+              }}
+            />
+            <output htmlFor="task-progress">{displayedProgress}%</output>
+          </div>
+          <label className="progress-auto">
+            <input
+              type="checkbox"
+              checked={progressFromSubtasks}
+              onChange={(event) => {
+                setProgressFromSubtasks(event.target.checked)
+                patch(item.uid, { progressFromSubtasks: event.target.checked })
+              }}
+            />
+            Calculate from subtasks
+          </label>
         </div>
+      )}
+      {isTask && !item.parentId && (
+        <section className="subtasks" aria-label="Subtasks">
+          <h2>Subtasks</h2>
+          <ul>
+            {subtasks.map((subtask) => (
+              <li className={`subtask${subtask.doneAt ? ' done' : ''}`} key={subtask.uid}>
+                <button
+                  type="button"
+                  className="subtask-check"
+                  aria-label={subtask.doneAt ? 'Mark subtask as not done' : 'Mark subtask as done'}
+                  onClick={() => patch(subtask.uid, { doneAt: subtask.doneAt ? null : Date.now() })}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3.5" y="3.5" width="17" height="17" rx="5" />
+                    <path d="M8 12.5l2.8 2.8L16.5 9.5" />
+                  </svg>
+                </button>
+                <button type="button" className="subtask-title" onClick={() => onOpenSubtask(subtask.uid)}>
+                  {subtask.title}
+                </button>
+                <button
+                  type="button"
+                  className="subtask-delete"
+                  aria-label={`Delete subtask ${subtask.title}`}
+                  onClick={() => setDeleteSubtaskUid(subtask.uid)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+          <form className="subtask-add" onSubmit={(event) => void submitSubtask(event)}>
+            <input
+              value={subtaskTitle}
+              onChange={(event) => setSubtaskTitle(event.target.value)}
+              placeholder="Add a subtask"
+              aria-label="Add a subtask"
+            />
+            <button type="submit" disabled={!subtaskTitle.trim()}>
+              Add
+            </button>
+          </form>
+        </section>
       )}
       {preview ? (
         <div className="preview" dangerouslySetInnerHTML={{ __html: html }} />
@@ -198,6 +343,16 @@ export default function ItemDetail({ item, lists, onClose }: { item: Item; lists
           <span>Turned into a note</span>
           <button onClick={undoDrop}>Undo</button>
         </div>
+      )}
+      {subtaskToDelete && (
+        <ConfirmDelete
+          item={subtaskToDelete}
+          onCancel={() => setDeleteSubtaskUid(null)}
+          onConfirm={async () => {
+            await deleteItem(subtaskToDelete.uid)
+            setDeleteSubtaskUid(null)
+          }}
+        />
       )}
     </div>
   )

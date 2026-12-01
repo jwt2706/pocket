@@ -5,19 +5,23 @@ import {
   addItem,
   addList,
   archiveList,
+  deleteItem,
   removeList,
   patch,
   DEFAULT_IS_TASK,
   type Item,
   type List,
+  type Priority,
 } from './utils/db'
 import ItemDetail from './components/ItemDetail'
+import { DatePicker, PriorityPicker, TimePicker } from './components/ItemFields'
 import ItemRow from './components/ItemRow'
 import { ConfirmDelete, ConfirmDeleteProject, ConfirmSettingsChanges } from './components/ConfirmDialogs'
 import Logo from './components/Logo'
+import { joinDue } from './utils/due'
 import './styles.css'
 
-type Undo = { uid: string; kind: 'done' | 'deleted' } | null
+type Undo = { uid: string; kind: 'done' | 'deleted'; relatedUids?: string[] } | null
 type ViewTab = 'open' | 'done' | 'archived'
 
 const THEME_KEY = 'pocket-theme'
@@ -80,11 +84,17 @@ export default function App() {
   const [archivedProjectsOpen, setArchivedProjectsOpen] = useState(false)
   const [asTask, setAsTask] = useState(DEFAULT_IS_TASK)
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
+  const [captureDetailsOpen, setCaptureDetailsOpen] = useState(false)
+  const [captureBody, setCaptureBody] = useState('')
+  const [captureDueDate, setCaptureDueDate] = useState('')
+  const [captureDueTime, setCaptureDueTime] = useState('')
+  const [capturePriority, setCapturePriority] = useState<Priority>(0)
   const [text, setText] = useState('')
   const [newList, setNewList] = useState('')
   const [now, setNow] = useState(() => Date.now()) // for "Today" and overdue, refreshed every minute
   const undoTimer = useRef<number | undefined>(undefined)
   const modePickerRef = useRef<HTMLDivElement>(null)
+  const captureDetailsRef = useRef<HTMLDivElement>(null)
   const projectHoldTimer = useRef<number | undefined>(undefined)
   const projectHoldOrigin = useRef<{ x: number; y: number } | null>(null)
   const heldProjectUid = useRef<string | null>(null)
@@ -106,6 +116,22 @@ export default function App() {
     }
   }, [modeMenuOpen])
 
+  useEffect(() => {
+    if (!captureDetailsOpen) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!captureDetailsRef.current?.contains(event.target as Node)) setCaptureDetailsOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCaptureDetailsOpen(false)
+    }
+    window.addEventListener('pointerdown', closeOnOutsideClick)
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      window.removeEventListener('pointerdown', closeOnOutsideClick)
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [captureDetailsOpen])
+
   // Cold start check: time until the list is ready
   useEffect(() => {
     if (items) console.info(`list ready after ${Math.round(performance.now())} ms`)
@@ -126,12 +152,25 @@ export default function App() {
   }, [darkMode, accent])
 
   const live = items ?? []
+  const subtaskProgress = new Map<string, { total: number; done: number }>()
+  live.forEach((item) => {
+    if (!item.parentId || item.deletedAt) return
+    const progress = subtaskProgress.get(item.parentId) ?? { total: 0, done: 0 }
+    progress.total += 1
+    if (item.doneAt) progress.done += 1
+    subtaskProgress.set(item.parentId, progress)
+  })
+  const progressFor = (item: Item) => {
+    if (!item.progressFromSubtasks) return item.progress
+    const progress = subtaskProgress.get(item.uid)
+    return progress ? Math.round((progress.done / progress.total) * 100) : 0
+  }
   const projects = lists.filter((project) => !project.archivedAt)
   const archivedProjects = lists.filter((project) => !!project.archivedAt)
   const settingsDirty = darkMode !== savedDarkMode || accent !== savedAccent
   const inView = (id: string) => (i: Item) =>
     id === 'all' ? true : id === 'tasks' ? i.isTask : id === 'notes' ? !i.isTask : i.listId === id
-  const count = (id: string) => live.filter((i) => inView(id)(i) && !i.doneAt).length
+  const count = (id: string) => live.filter((i) => !i.parentId && inView(id)(i) && !i.doneAt).length
   const currentList = lists.find((l) => l.uid === view)
   const currentProjectArchived = !!currentList?.archivedAt
   const title =
@@ -144,6 +183,7 @@ export default function App() {
     setAsTask(id === 'notes' ? false : DEFAULT_IS_TASK)
     setNavOpen(false)
     setOpenUid(null)
+    setCaptureDetailsOpen(false)
   }
 
   function go(id: string) {
@@ -223,9 +263,12 @@ export default function App() {
     showUndo({ uid: item.uid, kind: 'done' })
   }
 
-  function onUndo() {
+  async function onUndo() {
     if (!undo) return
-    patch(undo.uid, undo.kind === 'done' ? { doneAt: null } : { deletedAt: null })
+    await patch(undo.uid, undo.kind === 'done' ? { doneAt: null } : { deletedAt: null })
+    if (undo.kind === 'deleted' && undo.relatedUids?.length) {
+      await Promise.all(undo.relatedUids.map((uid) => patch(uid, { parentId: undo.uid })))
+    }
     setFading((s) => {
       const n = new Set(s)
       n.delete(undo.uid)
@@ -234,16 +277,25 @@ export default function App() {
     setUndo(null)
   }
 
-  function remove(uid: string) {
-    patch(uid, { deletedAt: Date.now() })
+  async function remove(uid: string) {
+    const relatedUids = await deleteItem(uid)
     setConfirmUid(null)
     setOpenUid(null)
-    showUndo({ uid, kind: 'deleted' })
+    showUndo({ uid, kind: 'deleted', relatedUids })
   }
 
   async function submit() {
-    await addItem(text, asTask, currentList ? currentList.uid : null)
+    await addItem(text, asTask, currentList ? currentList.uid : null, {
+      body: captureBody,
+      due: joinDue(captureDueDate, captureDueTime),
+      priority: capturePriority,
+    })
     setText('')
+    setCaptureBody('')
+    setCaptureDueDate('')
+    setCaptureDueTime('')
+    setCapturePriority(0)
+    setCaptureDetailsOpen(false)
     setViewTab('open') // so the new item is visible
   }
 
@@ -254,13 +306,13 @@ export default function App() {
   }
 
   const openItems = live
-    .filter((i) => inView(view)(i) && (!i.doneAt || fading.has(i.uid)))
+    .filter((i) => !i.parentId && inView(view)(i) && (!i.doneAt || fading.has(i.uid)))
     .sort(compareItemsByDueAndPriority)
   const doneItems = live
-    .filter((i) => inView(view)(i) && i.isTask && i.doneAt && !fading.has(i.uid))
+    .filter((i) => !i.parentId && inView(view)(i) && i.isTask && i.doneAt && !fading.has(i.uid))
     .sort(compareItemsByDueAndPriority)
   const archivedItems = live
-    .filter((i) => inView(view)(i) && !i.isTask && i.doneAt && !fading.has(i.uid))
+    .filter((i) => !i.parentId && inView(view)(i) && !i.isTask && i.doneAt && !fading.has(i.uid))
     .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0))
   const shown = viewTab === 'done' ? doneItems : viewTab === 'archived' ? archivedItems : openItems
 
@@ -289,6 +341,7 @@ export default function App() {
       key={i.uid}
       item={i}
       now={now}
+      progress={progressFor(i)}
       leaving={fading.has(i.uid)}
       onToggle={() => toggle(i)}
       onArchive={() => patch(i.uid, { doneAt: i.doneAt ? null : Date.now() })}
@@ -381,7 +434,6 @@ export default function App() {
           Notes <small>{count('notes') || ''}</small>
         </button>
         {(projects.length > 0 || archivedProjects.length > 0) && <hr />}
-        {projects.length > 0 && <div className="nav-section-label">Projects</div>}
         {projects.map(projectRow)}
         {archivedProjects.length > 0 && (
           <div className="archived-projects">
@@ -543,28 +595,29 @@ export default function App() {
                           setModeMenuOpen(false)
                         }}
                       >
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <rect x="4" y="4" width="16" height="16" rx="4" />
-                        <path d="m8 12 2.5 2.5L16 9" />
-                      </svg>
-                      Task
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={!asTask}
-                      onClick={() => {
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <rect x="4" y="4" width="16" height="16" rx="4" />
+                          <path d="m8 12 2.5 2.5L16 9" />
+                        </svg>
+                        Task
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={!asTask}
+                        onClick={() => {
                           setAsTask(false)
-                        setModeMenuOpen(false)
-                      }}
-                    >
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20z" />
-                        <path d="M14 3.5V8h4M9 12h6M9 16h6" />
-                      </svg>
-                      Note
-                    </button>
-                  </div>
-                )}
+                          setModeMenuOpen(false)
+                          setCaptureDetailsOpen(false)
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20z" />
+                          <path d="M14 3.5V8h4M9 12h6M9 16h6" />
+                        </svg>
+                        Note
+                      </button>
+                    </div>
+                  )}
               </div>
               <input
                 value={text}
@@ -573,18 +626,76 @@ export default function App() {
                 aria-label="Add an item"
                 autoFocus={fine}
               />
+              {asTask && (
+                <div className="capture-details" ref={captureDetailsRef}>
+                  <button
+                    type="button"
+                    className="capture-details-toggle"
+                    aria-label="Add task details"
+                    aria-expanded={captureDetailsOpen}
+                    aria-haspopup="dialog"
+                    onClick={() => setCaptureDetailsOpen((open) => !open)}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1" />
+                      <circle cx="15" cy="6" r="2" />
+                      <circle cx="9" cy="12" r="2" />
+                      <circle cx="17" cy="18" r="2" />
+                    </svg>
+                  </button>
+                  {captureDetailsOpen && (
+                    <div className="capture-details-popover fields" role="dialog" aria-label="Task details">
+                      <textarea
+                        className="capture-description"
+                        value={captureBody}
+                        onChange={(event) => setCaptureBody(event.target.value)}
+                        placeholder="Description (optional)"
+                        aria-label="Description"
+                      />
+                      <div className="field">
+                        <span>Due</span>
+                        <DatePicker
+                          value={captureDueDate}
+                          onChange={(date) => {
+                            setCaptureDueDate(date)
+                            if (!date) setCaptureDueTime('')
+                          }}
+                        />
+                      </div>
+                      {captureDueDate && (
+                        <div className="field">
+                          <span>Time</span>
+                          <TimePicker value={captureDueTime} onChange={setCaptureDueTime} />
+                        </div>
+                      )}
+                      <div className="field">
+                        <span>Priority</span>
+                        <PriorityPicker value={capturePriority} onChange={setCapturePriority} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
               <button type="submit" className="submit-item" aria-label="Add item" disabled={!text.trim()}>
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M12 19V5M6 11l6-6 6 6" />
                 </svg>
               </button>
-              </form>
+            </form>
             )}
           </>
         )}
       </main>
 
-      {opened && <ItemDetail key={opened.uid} item={opened} lists={projectsForItem} onClose={() => setOpenUid(null)} />}
+      {opened && (
+        <ItemDetail
+          key={opened.uid}
+          item={opened}
+          lists={projectsForItem}
+          onClose={() => setOpenUid(null)}
+          onOpenSubtask={setOpenUid}
+        />
+      )}
 
       {confirming && (
         <ConfirmDelete item={confirming} onCancel={() => setConfirmUid(null)} onConfirm={() => remove(confirming.uid)} />
@@ -595,7 +706,7 @@ export default function App() {
           projectName={projectToDelete.name}
           archived={!!projectToDelete.archivedAt}
           onCancel={() => setDeleteProjectUid(null)}
-          onDelete={async (deleteItems) => {
+          onDelete={(deleteItems) => {
             setPendingProjectDelete({
               uid: projectToDelete.uid,
               name: projectToDelete.name,

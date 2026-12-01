@@ -8,6 +8,7 @@ const LONG_PRESS_MS = 500
 type ItemRowProps = {
   item: Item
   now: number
+  progress: number
   leaving: boolean
   onToggle: () => void
   onArchive: () => void
@@ -15,7 +16,7 @@ type ItemRowProps = {
   onAskDelete: () => void
 }
 
-export default function ItemRow({ item, now, leaving, onToggle, onArchive, onOpen, onAskDelete }: ItemRowProps) {
+export default function ItemRow({ item, now, progress, leaving, onToggle, onArchive, onOpen, onAskDelete }: ItemRowProps) {
   const timer = useRef<number | undefined>(undefined)
   const origin = useRef<{ x: number; y: number } | null>(null)
   const held = useRef(false)
@@ -94,7 +95,7 @@ export default function ItemRow({ item, now, leaving, onToggle, onArchive, onOpe
             </span>
           )}
           <span className="text">{item.title}</span>
-          {(due || priority > 0) && (
+          {(due || priority > 0 || progress > 0) && (
             <span className="meta">
               {due && (
                 <span className={`due${dueUrgency ? ` ${dueUrgency}` : ''}`}>
@@ -103,6 +104,11 @@ export default function ItemRow({ item, now, leaving, onToggle, onArchive, onOpe
                 </span>
               )}
               {priority > 0 && <PriorityMark level={priority} />}
+              {progress > 0 && (
+                <span className="progress-mark" role="img" aria-label={`${progress}% complete`} title={`${progress}% complete`}>
+                  <span style={{ width: `${progress}%` }} />
+                </span>
+              )}
             </span>
           )}
         </button>
