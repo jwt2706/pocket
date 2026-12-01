@@ -16,6 +16,7 @@
   "dependencies": {
     "@capacitor/android": "^8.6.3",
     "@capacitor/core": "^8.6.3",
+    "@capacitor/local-notifications": "^8.3.1",
     "@fontsource-variable/schibsted-grotesk": "^5.3.0",
     "dexie-react-hooks": "^4.4.0",
     "dompurify": "^3.5.0",

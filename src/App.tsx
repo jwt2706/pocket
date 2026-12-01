@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { Capacitor, type PermissionState, type PluginListenerHandle } from '@capacitor/core'
+import { LocalNotifications } from '@capacitor/local-notifications'
 import {
   db,
   addItem,
@@ -19,6 +21,13 @@ import ItemRow from './components/ItemRow'
 import { ConfirmDelete, ConfirmDeleteProject, ConfirmSettingsChanges } from './components/ConfirmDialogs'
 import Logo from './components/Logo'
 import { joinDue } from './utils/due'
+import {
+  getTaskReminders,
+  parseQuickRescheduleInterval,
+  quickRescheduleLabel,
+  rescheduleDueFromToday,
+  type QuickRescheduleInterval,
+} from './utils/reminders'
 import './styles.css'
 
 type Undo = { uid: string; kind: 'done' | 'deleted'; relatedUids?: string[] } | null
@@ -27,6 +36,10 @@ type ViewTab = 'open' | 'done' | 'archived'
 const THEME_KEY = 'pocket-theme'
 const ACCENT_KEY = 'pocket-accent'
 const TIME_FORMAT_KEY = 'pocket-time-format'
+const QUICK_RESCHEDULE_KEY = 'pocket-quick-reschedule'
+const REMINDERS_ENABLED_KEY = 'pocket-reminders-enabled'
+const REMINDER_ACTION_TYPE = 'pocket-task-reminder'
+const WEB_REMINDER_HORIZON_MS = 20 * 24 * 60 * 60 * 1000
 
 const ACCENT_OPTIONS = [
   { id: 'amber', name: 'Amber', light: '#e5a228', dark: '#f0b43c' },
@@ -81,6 +94,16 @@ export default function App() {
   const [accent, setAccent] = useState<AccentId>(savedAccent)
   const [savedTimeFormat, setSavedTimeFormat] = useState<TimeFormat>(readSavedTimeFormat)
   const [timeFormat, setTimeFormat] = useState<TimeFormat>(savedTimeFormat)
+  const [savedQuickReschedule, setSavedQuickReschedule] = useState<QuickRescheduleInterval>(() =>
+    parseQuickRescheduleInterval(window.localStorage.getItem(QUICK_RESCHEDULE_KEY))
+  )
+  const [quickReschedule, setQuickReschedule] = useState(savedQuickReschedule)
+  const [remindersEnabled, setRemindersEnabled] = useState(
+    () => window.localStorage.getItem(REMINDERS_ENABLED_KEY) === 'true'
+  )
+  const [notificationPermission, setNotificationPermission] = useState<PermissionState | 'unavailable'>('prompt')
+  const [reminderMessage, setReminderMessage] = useState('')
+  const [reminderClock, setReminderClock] = useState(() => Date.now())
   const [fading, setFading] = useState<Set<string>>(new Set())
   const [undo, setUndo] = useState<Undo>(null)
   const [openUid, setOpenUid] = useState<string | null>(null)
@@ -109,6 +132,7 @@ export default function App() {
   const projectHoldOrigin = useRef<{ x: number; y: number } | null>(null)
   const heldProjectUid = useRef<string | null>(null)
   const touchStart = useRef<{ x: number; y: number } | null>(null)
+  const reminderSync = useRef<Promise<void>>(Promise.resolve())
 
   useEffect(() => {
     if (!modeMenuOpen) return
@@ -161,6 +185,155 @@ export default function App() {
     root.style.setProperty('--thread-dark', selectedAccent.dark)
   }, [darkMode, accent])
 
+  useEffect(() => {
+    let active = true
+    void LocalNotifications.checkPermissions()
+      .then(({ display }) => {
+        if (active) setNotificationPermission(display)
+      })
+      .catch((error: unknown) => {
+        console.error('Unable to check notification permission', error)
+        if (active) setNotificationPermission('unavailable')
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!remindersEnabled) return
+    const refresh = () => setReminderClock(Date.now())
+    const interval = Capacitor.isNativePlatform() ? undefined : window.setInterval(refresh, 12 * 60 * 60 * 1000)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      if (interval !== undefined) window.clearInterval(interval)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [remindersEnabled])
+
+  useEffect(() => {
+    let active = true
+    let listener: PluginListenerHandle | undefined
+    void LocalNotifications.addListener('localNotificationActionPerformed', async ({ actionId, notification }) => {
+      try {
+        const extra: unknown = notification.extra
+        if (!extra || typeof extra !== 'object' || !('itemUid' in extra) || typeof extra.itemUid !== 'string') return
+        const item = await db.items.get(extra.itemUid)
+        if (!item || item.deletedAt) return
+
+        if (actionId === 'tap') {
+          setOpenUid(item.uid)
+          setSettingsOpen(false)
+          setNavOpen(false)
+          await LocalNotifications.removeDeliveredNotificationsById({ ids: [notification.id] })
+          return
+        }
+
+        if (!item.isTask) return
+        if (actionId === 'mark-done') {
+          if (!item.doneAt) await patch(item.uid, { doneAt: Date.now() })
+        } else if (actionId === 'reschedule') {
+          if (!item.doneAt && item.due) {
+            const interval = parseQuickRescheduleInterval(window.localStorage.getItem(QUICK_RESCHEDULE_KEY))
+            const due = rescheduleDueFromToday(item.due, interval)
+            if (due) await patch(item.uid, { due })
+          }
+        } else {
+          return
+        }
+        await LocalNotifications.removeDeliveredNotificationsById({ ids: [notification.id] })
+      } catch (error) {
+        console.error('Unable to handle task reminder action', error)
+      }
+    })
+      .then((handle) => {
+        if (!active) {
+          void handle.remove()
+          return
+        }
+        listener = handle
+      })
+      .catch((error: unknown) => console.error('Unable to listen for task reminder actions', error))
+    return () => {
+      active = false
+      if (listener) void listener.remove()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!items) return
+    const currentItems = items
+    reminderSync.current = reminderSync.current
+      .then(async () => {
+        await LocalNotifications.cancelAll()
+        if (!remindersEnabled) return
+
+        const { display } = await LocalNotifications.checkPermissions()
+        setNotificationPermission(display)
+        if (display !== 'granted') {
+          setReminderMessage('Allow notifications in your device or browser settings to receive task reminders.')
+          return
+        }
+
+        if (Capacitor.isNativePlatform()) {
+          await LocalNotifications.registerActionTypes({
+            types: [
+              {
+                id: REMINDER_ACTION_TYPE,
+                actions: [
+                  { id: 'mark-done', title: 'Mark as done' },
+                  { id: 'reschedule', title: `Reschedule +${quickRescheduleLabel(savedQuickReschedule)}` },
+                ],
+              },
+            ],
+          })
+        }
+
+        let exactAlarmAllowed = false
+        if (Capacitor.getPlatform() === 'android') {
+          try {
+            const { exact_alarm } = await LocalNotifications.checkExactNotificationSetting()
+            exactAlarmAllowed = exact_alarm === 'granted'
+          } catch (error) {
+            console.error('Unable to check exact alarm permission', error)
+          }
+        }
+
+        const notifications = getTaskReminders(currentItems, Date.now())
+          .filter(
+            (reminder) =>
+              Capacitor.isNativePlatform() || reminder.at.getTime() <= reminderClock + WEB_REMINDER_HORIZON_MS
+          )
+          .map((reminder) => ({
+            id: reminder.id,
+            title: reminder.kind === 'day-before' ? 'Task due tomorrow' : 'Task due today',
+            body: reminder.title,
+            schedule: { at: reminder.at },
+            foreground: true,
+            actionTypeId: REMINDER_ACTION_TYPE,
+            isExactNotification: exactAlarmAllowed,
+            extra: { itemUid: reminder.itemUid, reminderKind: reminder.kind },
+          }))
+        const scheduleResult = notifications.length
+          ? await LocalNotifications.schedule({ notifications })
+          : undefined
+
+        if (scheduleResult?.warning) {
+          setReminderMessage(scheduleResult.warning.message)
+        } else if (Capacitor.getPlatform() === 'android' && !exactAlarmAllowed) {
+          setReminderMessage('Reminders are enabled, but Android may deliver them later than midnight without exact-alarm access.')
+        } else {
+          setReminderMessage('')
+        }
+      })
+      .catch((error: unknown) => {
+        console.error('Unable to schedule task reminders', error)
+        setReminderMessage('Could not update task reminders. Check notification permissions and try again.')
+      })
+  }, [items, reminderClock, remindersEnabled, savedQuickReschedule])
+
   const live = items ?? []
   const subtaskProgress = new Map<string, { total: number; done: number }>()
   live.forEach((item) => {
@@ -178,7 +351,10 @@ export default function App() {
   const projects = lists.filter((project) => !project.archivedAt)
   const archivedProjects = lists.filter((project) => !!project.archivedAt)
   const settingsDirty =
-    darkMode !== savedDarkMode || accent !== savedAccent || timeFormat !== savedTimeFormat
+    darkMode !== savedDarkMode ||
+    accent !== savedAccent ||
+    timeFormat !== savedTimeFormat ||
+    quickReschedule !== savedQuickReschedule
   const inView = (id: string) => (i: Item) =>
     id === 'all' ? true : id === 'tasks' ? i.isTask : id === 'notes' ? !i.isTask : i.listId === id
   const count = (id: string) => live.filter((i) => !i.parentId && inView(id)(i) && !i.doneAt).length
@@ -209,18 +385,67 @@ export default function App() {
     window.localStorage.setItem(THEME_KEY, darkMode ? 'dark' : 'light')
     window.localStorage.setItem(ACCENT_KEY, accent)
     window.localStorage.setItem(TIME_FORMAT_KEY, timeFormat)
+    window.localStorage.setItem(QUICK_RESCHEDULE_KEY, quickReschedule)
     setSavedDarkMode(darkMode)
     setSavedAccent(accent)
     setSavedTimeFormat(timeFormat)
+    setSavedQuickReschedule(quickReschedule)
 
     if (pendingView !== null) navigate(pendingView)
     setPendingView(null)
+  }
+
+  async function enableTaskReminders() {
+    setReminderMessage('')
+    try {
+      const { display } = await LocalNotifications.requestPermissions()
+      setNotificationPermission(display)
+      if (display !== 'granted') {
+        setReminderMessage('Allow notifications in your device or browser settings to receive task reminders.')
+        return
+      }
+
+      window.localStorage.setItem(REMINDERS_ENABLED_KEY, 'true')
+      setRemindersEnabled(true)
+      let exactAlarmAllowed = true
+      if (Capacitor.getPlatform() === 'android') {
+        try {
+          const exactStatus = await LocalNotifications.checkExactNotificationSetting()
+          exactAlarmAllowed = exactStatus.exact_alarm === 'granted'
+          if (!exactAlarmAllowed) {
+            setReminderMessage('Allow Alarms & reminders access to get reminders at midnight.')
+            const updatedStatus = await LocalNotifications.changeExactNotificationSetting()
+            exactAlarmAllowed = updatedStatus.exact_alarm === 'granted'
+          }
+        } catch (error) {
+          console.error('Unable to request exact alarm access', error)
+          exactAlarmAllowed = false
+        }
+      }
+
+      setReminderClock(Date.now())
+      setReminderMessage(
+        exactAlarmAllowed
+          ? 'Task reminders are enabled for all tasks with due dates.'
+          : 'Reminders are enabled, but Android may deliver them later than midnight without exact-alarm access.'
+      )
+    } catch (error) {
+      console.error('Unable to enable task reminders', error)
+      setReminderMessage('Could not enable reminders. Check notification permissions and try again.')
+    }
+  }
+
+  function disableTaskReminders() {
+    window.localStorage.setItem(REMINDERS_ENABLED_KEY, 'false')
+    setRemindersEnabled(false)
+    setReminderMessage('Task reminders are turned off.')
   }
 
   function discardSettings() {
     setDarkMode(savedDarkMode)
     setAccent(savedAccent)
     setTimeFormat(savedTimeFormat)
+    setQuickReschedule(savedQuickReschedule)
     if (pendingView !== null) navigate(pendingView)
     setPendingView(null)
   }
@@ -559,6 +784,49 @@ export default function App() {
               >
                 <option value="12h">12-hour</option>
                 <option value="24h">24-hour</option>
+              </select>
+            </label>
+            <h2 className="settings-subheading">Task reminders</h2>
+            <p className="setting-description">
+              Remind for every task with a due date at 12:00 AM local time the day before and on the due date. Android
+              notifications include Mark as done and reschedule actions. Browser notifications work while Pocket is
+              open.
+            </p>
+            <div className="reminder-setting">
+              <span>{remindersEnabled ? 'Task reminders are on' : 'Task reminders are off'}</span>
+              <button
+                type="button"
+                className="reminder-button"
+                disabled={!remindersEnabled && notificationPermission === 'unavailable'}
+                onClick={() => {
+                  if (remindersEnabled) disableTaskReminders()
+                  else void enableTaskReminders()
+                }}
+              >
+                {remindersEnabled ? 'Turn off reminders' : 'Enable reminders'}
+              </button>
+            </div>
+            {reminderMessage && <p className="reminder-status" role="status">{reminderMessage}</p>}
+            <h2 className="settings-subheading">Quick reschedule</h2>
+            <label className="setting-row">
+              <span>
+                <strong>Reschedule from today</strong>
+                <small>Move a reminded task’s due date from today</small>
+              </span>
+              <select
+                value={quickReschedule}
+                onChange={(event) => {
+                  const value = event.target.value
+                  if (value === 'day' || value === 'week' || value === 'month' || value === 'year') {
+                    setQuickReschedule(value)
+                  }
+                }}
+                aria-label="Quick reschedule interval"
+              >
+                <option value="day">1 day</option>
+                <option value="week">1 week</option>
+                <option value="month">1 month</option>
+                <option value="year">1 year</option>
               </select>
             </label>
             <footer className="settings-footer">

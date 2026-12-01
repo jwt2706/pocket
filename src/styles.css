@@ -368,6 +368,14 @@ textarea, .preview { flex: 1; overflow: auto; padding: 0; font: inherit; color: 
 .settings-footer a { width: fit-content; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .settings h2 { margin: 0 0 12px; font-size: 1rem; font-weight: 650; }
 .settings .settings-subheading { margin-top: 24px; }
+.setting-description, .reminder-status { margin: -4px 0 14px; color: var(--muted); font-size: .88rem; }
+.reminder-setting {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 14px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+}
+.reminder-button { min-height: 40px; flex: none; padding: 8px 12px; border: 1px solid var(--thread); border-radius: 8px; font-weight: 600; }
+.reminder-button:disabled { opacity: .5; cursor: default; }
+.reminder-status { margin: 10px 0 0; }
 .setting-row {
   position: relative; display: flex; justify-content: space-between; align-items: center; gap: 20px;
   padding: 14px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); cursor: pointer;
