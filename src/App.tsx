@@ -34,6 +34,7 @@ import {
   installOnDeviceSpeechModel,
   type LocalSpeechRecognition,
 } from './utils/speechRecognition'
+import { AndroidSpeechRecognition } from './utils/androidSpeechRecognition'
 import { extractTaskDueFromText } from './utils/taskDueFromText'
 import './styles.css'
 
@@ -152,6 +153,8 @@ export default function App() {
   const speechRecognition = useRef<LocalSpeechRecognition | null>(null)
   const speechSetupId = useRef(0)
   const speechStopRequested = useRef(false)
+  const androidSpeechStarting = useRef(false)
+  const androidSpeechListeners = useRef<PluginListenerHandle[]>([])
 
   useEffect(() => {
     if (!modeMenuOpen) return
@@ -459,11 +462,21 @@ export default function App() {
     const requestId = speechSetupId.current + 1
     speechSetupId.current = requestId
     setVoiceInputSetup(true)
-    setVoiceMessage('Preparing on-device speech recognition…')
+    setVoiceMessage(
+      Capacitor.getPlatform() === 'android'
+        ? 'Checking on-device speech recognition…'
+        : 'Preparing on-device speech recognition…'
+    )
     try {
-      const installed = await installOnDeviceSpeechModel(navigator.language || 'en-US')
+      if (Capacitor.getPlatform() === 'android') {
+        const { available } = await AndroidSpeechRecognition.isAvailable()
+        if (!available) throw new Error('On-device speech recognition is not available on this device.')
+        await AndroidSpeechRecognition.requestMicrophonePermission()
+      } else {
+        const installed = await installOnDeviceSpeechModel(navigator.language || 'en-US')
+        if (!installed) throw new Error('The offline speech model could not be installed.')
+      }
       if (requestId !== speechSetupId.current) return
-      if (!installed) throw new Error('The offline speech model could not be installed.')
       window.localStorage.setItem(VOICE_INPUT_ENABLED_KEY, 'true')
       setVoiceInputEnabled(true)
       setVoiceMessage('')
@@ -471,9 +484,13 @@ export default function App() {
       if (requestId !== speechSetupId.current) return
       console.error('Unable to prepare on-device speech recognition', error)
       setVoiceMessage(
-        error instanceof Error && error.message.includes('not supported')
+        error instanceof Error && error.message.includes('not available')
           ? error.message
-          : 'Could not prepare on-device speech recognition. Check your connection and try again.'
+          : Capacitor.getPlatform() === 'android'
+            ? 'Could not enable on-device speech recognition. Check microphone permission and try again.'
+            : error instanceof Error && error.message.includes('not supported')
+              ? error.message
+              : 'Could not prepare on-device speech recognition. Check your connection and try again.'
       )
     } finally {
       if (requestId === speechSetupId.current) setVoiceInputSetup(false)
@@ -491,7 +508,11 @@ export default function App() {
   }
 
   function startVoiceCapture() {
-    if (!voiceInputEnabled || speechRecognition.current) return
+    if (!voiceInputEnabled || speechRecognition.current || androidSpeechStarting.current) return
+    if (Capacitor.getPlatform() === 'android') {
+      void startAndroidVoiceCapture()
+      return
+    }
     try {
       const recognition = createOnDeviceSpeechRecognition(navigator.language || 'en-US')
       recognition.onresult = (event) => {
@@ -532,7 +553,61 @@ export default function App() {
     }
   }
 
+  async function startAndroidVoiceCapture() {
+    androidSpeechStarting.current = true
+    try {
+      const handles = await Promise.all([
+        AndroidSpeechRecognition.addListener('recognitionResult', ({ transcript }) => setText(transcript)),
+        AndroidSpeechRecognition.addListener('recognitionError', ({ code }) => {
+          setVoiceMessage(
+            code === 9
+              ? 'Allow microphone access to use voice input.'
+              : code === 12 || code === 13
+                ? 'The on-device speech model is unavailable for this language.'
+                : 'Voice recognition failed. Please try again.'
+          )
+        }),
+        AndroidSpeechRecognition.addListener('recognitionEnd', () => {
+          androidSpeechStarting.current = false
+          setVoiceRecording(false)
+          removeAndroidSpeechListeners()
+        }),
+      ])
+      androidSpeechListeners.current = handles
+      setVoiceMessage('')
+      setVoiceRecording(true)
+      await AndroidSpeechRecognition.start({ language: navigator.language || 'en-US' })
+    } catch (error) {
+      console.error('Unable to start on-device speech recognition', error)
+      androidSpeechStarting.current = false
+      setVoiceRecording(false)
+      removeAndroidSpeechListeners()
+      setVoiceMessage(
+        error instanceof Error && error.message.includes('permission')
+          ? 'Allow microphone access to use voice input.'
+          : 'Could not start on-device voice recognition. Check your speech service and try again.'
+      )
+    }
+  }
+
+  function removeAndroidSpeechListeners() {
+    const listeners = androidSpeechListeners.current
+    androidSpeechListeners.current = []
+    listeners.forEach((listener) => void listener.remove())
+  }
+
   function stopVoiceCapture() {
+    if (Capacitor.getPlatform() === 'android') {
+      if (!androidSpeechStarting.current) return
+      void AndroidSpeechRecognition.stop().catch((error: unknown) => {
+        console.error('Unable to stop on-device speech recognition', error)
+        androidSpeechStarting.current = false
+        setVoiceRecording(false)
+        removeAndroidSpeechListeners()
+        setVoiceMessage('Could not stop voice recognition. Please try again.')
+      })
+      return
+    }
     if (!speechRecognition.current || speechStopRequested.current) return
     speechStopRequested.current = true
     try {
@@ -915,7 +990,9 @@ export default function App() {
             </section>
             <section className="settings-section" aria-labelledby="voice-input-heading">
               <h2 id="voice-input-heading">Voice Input</h2>
-              <p className="setting-description">Transcribed on-device. A language model may download the first time.</p>
+              <p className="setting-description">
+                Transcribed on-device. A language model may download the first time.
+              </p>
               <label className="setting-row">
                 <span>
                   <strong>Voice input</strong>
