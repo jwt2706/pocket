@@ -32,3 +32,22 @@ Create a key with `keytool -genkeypair -v -keystore pocket-release.jks -alias po
 The previously published v0.0.1 and v0.0.2 APKs were signed with different temporary debug keys, so neither can be updated in place with the new release key. To install the first stable-key release, uninstall the old app and install the new APK; uninstalling clears its local data. Afterward, normal in-place updates with the same package ID and signing key retain the app's IndexedDB data. The app does not currently have an in-app data export feature. Local debug APKs use a different key and cannot update an installation from GitHub Releases.
 
 The workflow increments the patch version from the highest `vMAJOR.MINOR.PATCH` tag, and the Android version code increases with each workflow run. A Play Protect or unknown-source warning may still appear because the APK is installed outside an app store; signing provides update identity, not store verification.
+
+## Linux desktop app
+
+The Linux desktop app uses Tauri to package the shared web UI. The Android app remains on Capacitor so its native notifications and speech recognition keep working.
+
+Install the Tauri Linux prerequisites for your distribution, then run:
+
+```sh
+npm install
+npm run tauri:dev
+```
+
+Build an AppImage and Debian package with:
+
+```sh
+npm run tauri:build
+```
+
+GitHub Actions also builds both packages on pushes to `main`, pull requests, and manual runs. Download them from the workflow run's Artifacts section.
