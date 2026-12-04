@@ -1,4 +1,4 @@
-name: Android release
+name: Pocket release
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-release-main
+  group: pocket-release-main
   cancel-in-progress: false
 
 jobs:
@@ -104,12 +104,35 @@ jobs:
       - name: Rename APK
         run: mv android/app/build/outputs/apk/release/app-release.apk "android/app/build/outputs/apk/release/pocket-${{ steps.version.outputs.tag }}.apk"
 
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            patchelf \
+            wget
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Linux desktop packages
+        run: npm run tauri:build -- --config '{"version":"${{ steps.version.outputs.version }}"}'
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "${{ steps.version.outputs.tag }}" \
             "android/app/build/outputs/apk/release/pocket-${{ steps.version.outputs.tag }}.apk" \
+            src-tauri/target/release/bundle/appimage/*.AppImage \
+            src-tauri/target/release/bundle/deb/*.deb \
             --title "Pocket ${{ steps.version.outputs.tag }}" \
             --target "$GITHUB_SHA" \
             --generate-notes

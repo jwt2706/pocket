@@ -18,9 +18,9 @@ npm run android:apk
 
 The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Open the native project in Android Studio with `npm run android:open`, or run it on a connected device/emulator with `npm run android:run`.
 
-## Automatic Android releases
+## Automatic releases
 
-Every push to `main` builds a signed APK and publishes a GitHub release. Before the first release, configure these repository Actions secrets:
+Every push to `main` builds a signed APK and Linux desktop packages, then publishes them together in a GitHub release. Before the first release, configure these repository Actions secrets:
 
 - `ANDROID_KEYSTORE_BASE64`: base64-encoded Java keystore containing the app's long-lived signing key.
 - `ANDROID_KEYSTORE_PASSWORD`: keystore password.
@@ -50,4 +50,4 @@ Build an AppImage and Debian package with:
 npm run tauri:build
 ```
 
-GitHub Actions also builds both packages on pushes to `main`, pull requests, and manual runs. Download them from the workflow run's Artifacts section.
+Each GitHub release includes the signed Android APK, Linux AppImage, and Debian package.
