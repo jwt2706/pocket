@@ -1,5 +1,9 @@
 # pocket
 
+## Task ordering
+
+Drag the grip beside a task to change its saved order. Use the **Auto order** button to restore due-date and priority ordering across all tasks.
+
 ## Android APK
 
 Install Node.js 22+ and Android Studio with an Android SDK (API 24 or newer). On the first setup:

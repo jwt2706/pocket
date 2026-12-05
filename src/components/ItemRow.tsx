@@ -10,13 +10,36 @@ type ItemRowProps = {
   now: number
   progress: number
   leaving: boolean
+  canReorder: boolean
+  dragging: boolean
+  onReorderStart: (uid: string) => void
+  onReorderMove: (uid: string, clientX: number, clientY: number) => void
+  onReorderEnd: () => void
+  onReorderCancel: () => void
+  onReorderByKeyboard: (uid: string, offset: -1 | 1) => void
   onToggle: () => void
   onArchive: () => void
   onOpen: () => void
   onAskDelete: () => void
 }
 
-export default function ItemRow({ item, now, progress, leaving, onToggle, onArchive, onOpen, onAskDelete }: ItemRowProps) {
+export default function ItemRow({
+  item,
+  now,
+  progress,
+  leaving,
+  canReorder,
+  dragging,
+  onReorderStart,
+  onReorderMove,
+  onReorderEnd,
+  onReorderCancel,
+  onReorderByKeyboard,
+  onToggle,
+  onArchive,
+  onOpen,
+  onAskDelete,
+}: ItemRowProps) {
   const timer = useRef<number | undefined>(undefined)
   const origin = useRef<{ x: number; y: number } | null>(null)
   const held = useRef(false)
@@ -41,7 +64,8 @@ export default function ItemRow({ item, now, progress, leaving, onToggle, onArch
 
   return (
     <li
-      className={`slot${item.isTask && item.doneAt ? ' done' : ''}${!item.isTask && item.doneAt ? ' archived' : ''}${leaving ? ' leaving' : ''}`}
+      data-item-uid={item.uid}
+      className={`slot${item.isTask && item.doneAt ? ' done' : ''}${!item.isTask && item.doneAt ? ' archived' : ''}${leaving ? ' leaving' : ''}${dragging ? ' dragging' : ''}`}
     >
       <div
         className="row"
@@ -77,6 +101,58 @@ export default function ItemRow({ item, now, progress, leaving, onToggle, onArch
           }
         }}
       >
+        {item.isTask && (
+          <button
+            type="button"
+            className="drag-handle"
+            disabled={!canReorder}
+            aria-label={`Reorder ${item.title}`}
+            aria-keyshortcuts="ArrowUp ArrowDown"
+            title="Drag to reorder; use arrow keys when focused"
+            onPointerDown={(event) => {
+              if (event.button !== 0) return
+              event.stopPropagation()
+              event.currentTarget.setPointerCapture(event.pointerId)
+              onReorderStart(item.uid)
+            }}
+            onPointerMove={(event) => {
+              event.stopPropagation()
+              if (event.buttons !== 0) onReorderMove(item.uid, event.clientX, event.clientY)
+            }}
+            onPointerUp={(event) => {
+              event.stopPropagation()
+              onReorderEnd()
+            }}
+            onPointerCancel={(event) => {
+              event.stopPropagation()
+              onReorderCancel()
+            }}
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+            }}
+            onContextMenu={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                event.preventDefault()
+                event.stopPropagation()
+                onReorderByKeyboard(item.uid, event.key === 'ArrowUp' ? -1 : 1)
+              }
+            }}
+          >
+            <svg viewBox="0 0 16 24" aria-hidden="true">
+              <circle cx="5" cy="6" r="1.5" />
+              <circle cx="11" cy="6" r="1.5" />
+              <circle cx="5" cy="12" r="1.5" />
+              <circle cx="11" cy="12" r="1.5" />
+              <circle cx="5" cy="18" r="1.5" />
+              <circle cx="11" cy="18" r="1.5" />
+            </svg>
+          </button>
+        )}
         {item.isTask && (
           <button className="box" aria-label={item.doneAt ? 'Mark as not done' : 'Mark as done'} onClick={onToggle}>
             <svg viewBox="0 0 24 24" aria-hidden="true">

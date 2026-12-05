@@ -105,6 +105,7 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
 }
 .edge-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .quiet { color: var(--muted); font-size: .9rem; padding: 8px 4px; }
+.quiet:disabled { opacity: .45; cursor: default; }
 .save-settings { min-height: 40px; padding: 8px 14px; border: 1px solid var(--thread); border-radius: 8px; font-weight: 650; }
 .empty { color: var(--muted); margin: 24px 0; }
 
@@ -149,6 +150,11 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
   min-height: 0; overflow: hidden; display: flex; align-items: center; border-bottom: 1px solid var(--rule);
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; /* press and hold opens delete, not text selection */
 }
+.drag-handle { width: 30px; height: 44px; display: grid; flex: none; place-items: center; color: var(--muted); cursor: grab; touch-action: none; }
+.drag-handle svg { width: 16px; height: 24px; fill: currentColor; }
+.drag-handle:disabled { opacity: .35; cursor: default; }
+.drag-handle:not(:disabled):active { color: var(--ink); cursor: grabbing; }
+.slot.dragging { opacity: .55; }
 .title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; padding: 14px 4px; transition: color .25s; }
 .title .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .description-indicator { display: grid; width: 16px; height: 16px; flex: none; place-items: center; color: var(--muted); }

@@ -26,10 +26,27 @@ export interface Item {
   // 'YYYY-MM-DD' for a date, 'YYYY-MM-DDTHH:MM' for a date with a time.
   due: string | null
   priority: Priority
+  manualOrder: number
   doneAt: number | null
   createdAt: number
   updatedAt: number
   deletedAt: number | null // soft delete
+}
+
+export function compareItemsByDueAndPriority(a: Item, b: Item): number {
+  if (a.isTask !== b.isTask) return a.isTask ? -1 : 1
+  if (!a.isTask) return a.createdAt - b.createdAt
+  return (
+    (a.due ?? '9999-99-99').localeCompare(b.due ?? '9999-99-99') ||
+    b.priority - a.priority ||
+    a.createdAt - b.createdAt
+  )
+}
+
+export function compareItemsByManualOrder(a: Item, b: Item): number {
+  if (a.isTask !== b.isTask) return a.isTask ? -1 : 1
+  if (!a.isTask) return a.createdAt - b.createdAt
+  return a.manualOrder - b.manualOrder || a.createdAt - b.createdAt
 }
 
 export interface List {
@@ -106,6 +123,22 @@ class AppDB extends Dexie {
             item.progressFromSubtasks ??= false
           })
       )
+    this.version(7)
+      .stores({
+        items: 'uid, updatedAt, deletedAt, listId, parentId, manualOrder',
+        lists: 'uid, updatedAt, deletedAt',
+      })
+      .upgrade(async (tx) => {
+        const table = tx.table('items')
+        const items = await table.toArray()
+        const tasks = items
+          .filter((item) => item.isTask && !item.parentId)
+          .sort(compareItemsByDueAndPriority)
+        const orderByUid = new Map(tasks.map((item, index) => [item.uid, index]))
+        await table.toCollection().modify((item) => {
+          item.manualOrder = orderByUid.get(item.uid) ?? 0
+        })
+      })
   }
 }
 
@@ -113,6 +146,13 @@ export const db = new AppDB()
 
 // Quick-add default lives in one place so usability tests can change it
 export const DEFAULT_IS_TASK = true
+
+async function nextTaskManualOrder(): Promise<number> {
+  const tasks = await db.items
+    .filter((item) => item.isTask && !item.parentId && !item.deletedAt)
+    .toArray()
+  return tasks.reduce((max, item) => Math.max(max, item.manualOrder), -1) + 1
+}
 
 export async function addItem(
   raw: string,
@@ -128,21 +168,25 @@ export async function addItem(
   }
   if (!title) return
   const t = Date.now()
-  await db.items.add({
-    uid: crypto.randomUUID(),
-    title,
-    body: details.body?.trim() ?? '',
-    isTask,
-    listId,
-    parentId: null,
-    progress: 0,
-    progressFromSubtasks: false,
-    due: isTask ? (details.due ?? null) : null,
-    priority: isTask ? (details.priority ?? 0) : 0,
-    doneAt: null,
-    createdAt: t,
-    updatedAt: t,
-    deletedAt: null,
+  await db.transaction('rw', db.items, async () => {
+    const manualOrder = isTask ? await nextTaskManualOrder() : 0
+    await db.items.add({
+      uid: crypto.randomUUID(),
+      title,
+      body: details.body?.trim() ?? '',
+      isTask,
+      listId,
+      parentId: null,
+      progress: 0,
+      progressFromSubtasks: false,
+      due: isTask ? (details.due ?? null) : null,
+      priority: isTask ? (details.priority ?? 0) : 0,
+      manualOrder,
+      doneAt: null,
+      createdAt: t,
+      updatedAt: t,
+      deletedAt: null,
+    })
   })
 }
 
@@ -161,10 +205,22 @@ export async function addSubtask(parentId: string, listId: string | null, raw: s
     progressFromSubtasks: false,
     due: null,
     priority: 0,
+    manualOrder: 0,
     doneAt: null,
     createdAt: t,
     updatedAt: t,
     deletedAt: null,
+  })
+}
+
+export async function saveTaskOrder(taskUids: string[]) {
+  const updatedAt = Date.now()
+  await db.transaction('rw', db.items, async () => {
+    await Promise.all(
+      taskUids.map((uid, manualOrder) =>
+        db.items.update(uid, { manualOrder, updatedAt })
+      )
+    )
   })
 }
 

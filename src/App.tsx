@@ -10,6 +10,9 @@ import {
   deleteItem,
   removeList,
   patch,
+  saveTaskOrder,
+  compareItemsByDueAndPriority,
+  compareItemsByManualOrder,
   DEFAULT_IS_TASK,
   type Item,
   type List,
@@ -75,16 +78,6 @@ function readSavedTimeFormat(): TimeFormat {
   return hourCycle === 'h11' || hourCycle === 'h12' ? '12h' : '24h'
 }
 
-function compareItemsByDueAndPriority(a: Item, b: Item): number {
-  if (a.isTask !== b.isTask) return a.isTask ? -1 : 1
-  if (!a.isTask) return a.createdAt - b.createdAt
-  return (
-    (a.due ?? '9999-99-99').localeCompare(b.due ?? '9999-99-99') ||
-    b.priority - a.priority ||
-    a.createdAt - b.createdAt
-  )
-}
-
 export default function App() {
   const items = useLiveQuery(() => db.items.filter((i) => !i.deletedAt).sortBy('createdAt'), [])
   const lists = useLiveQuery(() => db.lists.filter((l) => !l.deletedAt).sortBy('createdAt'), []) ?? []
@@ -123,6 +116,9 @@ export default function App() {
   const [undo, setUndo] = useState<Undo>(null)
   const [openUid, setOpenUid] = useState<string | null>(null)
   const [confirmUid, setConfirmUid] = useState<string | null>(null)
+  const [autoOrderConfirmationOpen, setAutoOrderConfirmationOpen] = useState(false)
+  const [draggedTaskIds, setDraggedTaskIds] = useState<string[] | null>(null)
+  const [draggedTaskUid, setDraggedTaskUid] = useState<string | null>(null)
   const [deleteProjectUid, setDeleteProjectUid] = useState<string | null>(null)
   const [pendingProjectDelete, setPendingProjectDelete] = useState<{
     uid: string
@@ -149,6 +145,8 @@ export default function App() {
   const projectHoldOrigin = useRef<{ x: number; y: number } | null>(null)
   const heldProjectUid = useRef<string | null>(null)
   const touchStart = useRef<{ x: number; y: number } | null>(null)
+  const draggedTaskIdsRef = useRef<string[] | null>(null)
+  const initialDraggedTaskIdsRef = useRef<string[] | null>(null)
   const reminderSync = useRef<Promise<void>>(Promise.resolve())
   const speechRecognition = useRef<LocalSpeechRecognition | null>(null)
   const speechSetupId = useRef(0)
@@ -746,14 +744,26 @@ export default function App() {
 
   const openItems = live
     .filter((i) => !i.parentId && inView(view)(i) && (!i.doneAt || fading.has(i.uid)))
-    .sort(compareItemsByDueAndPriority)
+    .sort(compareItemsByManualOrder)
   const doneItems = live
     .filter((i) => !i.parentId && inView(view)(i) && i.isTask && i.doneAt && !fading.has(i.uid))
-    .sort(compareItemsByDueAndPriority)
+    .sort(compareItemsByManualOrder)
   const archivedItems = live
     .filter((i) => !i.parentId && inView(view)(i) && !i.isTask && i.doneAt && !fading.has(i.uid))
     .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0))
   const shown = viewTab === 'done' ? doneItems : viewTab === 'archived' ? archivedItems : openItems
+  const visibleTaskIds = shown.filter((item) => item.isTask).map((item) => item.uid)
+  const dragOrderIndex = draggedTaskIds
+    ? new Map(draggedTaskIds.map((uid, index) => [uid, index]))
+    : null
+  const displayedItems = draggedTaskIds
+    ? [...shown].sort((a, b) => {
+        const aOrder = dragOrderIndex?.get(a.uid)
+        const bOrder = dragOrderIndex?.get(b.uid)
+        if (aOrder !== undefined && bOrder !== undefined) return aOrder - bOrder
+        return compareItemsByManualOrder(a, b)
+      })
+    : shown
 
   let empty = ''
   if (items) {
@@ -774,6 +784,108 @@ export default function App() {
     ? lists.filter((project) => !project.archivedAt || project.uid === opened.listId)
     : projects
   const fine = window.matchMedia('(pointer: fine)').matches
+  const hasTasks = live.some((item) => item.isTask && !item.parentId)
+
+  function startTaskReorder(uid: string) {
+    if (!visibleTaskIds.includes(uid) || visibleTaskIds.length < 2) return
+    const order = [...visibleTaskIds]
+    draggedTaskIdsRef.current = order
+    initialDraggedTaskIdsRef.current = order
+    setDraggedTaskUid(uid)
+    setDraggedTaskIds(order)
+  }
+
+  function moveTaskDuringDrag(uid: string, clientX: number, clientY: number) {
+    const currentOrder = draggedTaskIdsRef.current
+    if (!currentOrder) return
+
+    const target = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>('[data-item-uid]')
+    const targetUid = target?.dataset.itemUid
+    if (!target || !targetUid || targetUid === uid) return
+
+    const sourceIndex = currentOrder.indexOf(uid)
+    const targetIndex = currentOrder.indexOf(targetUid)
+    if (sourceIndex < 0 || targetIndex < 0) return
+
+    const rect = target.getBoundingClientRect()
+    const insertIndex = targetIndex + (clientY < rect.top + rect.height / 2 ? 0 : 1)
+    const nextOrder = [...currentOrder]
+    nextOrder.splice(sourceIndex, 1)
+    nextOrder.splice(sourceIndex < insertIndex ? insertIndex - 1 : insertIndex, 0, uid)
+    if (nextOrder.every((itemUid, index) => itemUid === currentOrder[index])) return
+
+    draggedTaskIdsRef.current = nextOrder
+    setDraggedTaskIds(nextOrder)
+  }
+
+  function cancelTaskReorder() {
+    draggedTaskIdsRef.current = null
+    initialDraggedTaskIdsRef.current = null
+    setDraggedTaskUid(null)
+    setDraggedTaskIds(null)
+  }
+
+  async function saveVisibleTaskOrder(visibleOrder: string[]) {
+    const visibleIds = new Set(visibleOrder)
+    const allTasks = live
+      .filter((item) => item.isTask && !item.parentId)
+      .sort(compareItemsByManualOrder)
+    let visibleIndex = 0
+    const fullOrder = allTasks.map((item) => {
+      if (!visibleIds.has(item.uid)) return item.uid
+      const nextUid = visibleOrder[visibleIndex]
+      if (!nextUid) throw new Error('Visible task order no longer matches the current task list')
+      visibleIndex += 1
+      return nextUid
+    })
+    if (visibleIndex !== visibleOrder.length) {
+      throw new Error('Visible task order contains items outside the current task list')
+    }
+    await saveTaskOrder(fullOrder)
+  }
+
+  async function finishTaskReorder() {
+    const initialOrder = initialDraggedTaskIdsRef.current
+    const finalOrder = draggedTaskIdsRef.current
+    try {
+      if (
+        initialOrder &&
+        finalOrder &&
+        initialOrder.some((uid, index) => uid !== finalOrder[index])
+      ) {
+        await saveVisibleTaskOrder(finalOrder)
+      }
+    } catch (error) {
+      console.error('Unable to save task order', error)
+    } finally {
+      cancelTaskReorder()
+    }
+  }
+
+  async function autoOrderTasks() {
+    try {
+      const taskOrder = live
+        .filter((item) => item.isTask && !item.parentId)
+        .sort(compareItemsByDueAndPriority)
+        .map((item) => item.uid)
+      await saveTaskOrder(taskOrder)
+      setAutoOrderConfirmationOpen(false)
+    } catch (error) {
+      console.error('Unable to auto-order tasks', error)
+    }
+  }
+
+  function moveTaskByKeyboard(uid: string, offset: -1 | 1) {
+    const order = [...visibleTaskIds]
+    const sourceIndex = order.indexOf(uid)
+    const targetIndex = sourceIndex + offset
+    if (sourceIndex < 0 || targetIndex < 0 || targetIndex >= order.length) return
+    order.splice(sourceIndex, 1)
+    order.splice(targetIndex, 0, uid)
+    void saveVisibleTaskOrder(order).catch((error: unknown) => {
+      console.error('Unable to save task order', error)
+    })
+  }
 
   const row = (i: Item) => (
     <ItemRow
@@ -782,6 +894,13 @@ export default function App() {
       now={now}
       progress={progressFor(i)}
       leaving={fading.has(i.uid)}
+      canReorder={i.isTask && visibleTaskIds.length > 1}
+      dragging={draggedTaskUid === i.uid}
+      onReorderStart={startTaskReorder}
+      onReorderMove={moveTaskDuringDrag}
+      onReorderEnd={() => void finishTaskReorder()}
+      onReorderCancel={cancelTaskReorder}
+      onReorderByKeyboard={moveTaskByKeyboard}
       onToggle={() => toggle(i)}
       onArchive={() => patch(i.uid, { doneAt: i.doneAt ? null : Date.now() })}
       onOpen={() => setOpenUid(i.uid)}
@@ -834,6 +953,7 @@ export default function App() {
       className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}${opened ? ' item-open' : ''}`}
       onTouchStart={(event) => {
         if (window.matchMedia('(min-width: 760px)').matches) return
+        if (event.target instanceof Element && event.target.closest('.drag-handle')) return
         const touch = event.touches[0]
         if (!touch) return
         const inGestureArea = navOpen ? touch.clientX <= 264 : touch.clientX <= 36
@@ -926,6 +1046,16 @@ export default function App() {
           {settingsOpen && settingsDirty && (
             <button className="save-settings" onClick={saveSettings}>
               Save
+            </button>
+          )}
+          {!settingsOpen && view !== 'notes' && (
+            <button
+              className="quiet auto-order"
+              disabled={!hasTasks}
+              title="Restore due-date and priority order for all tasks"
+              onClick={() => setAutoOrderConfirmationOpen(true)}
+            >
+              Auto order
             </button>
           )}
           {!settingsOpen && currentList && (
@@ -1088,7 +1218,7 @@ export default function App() {
 
             {empty && <p className="empty">{empty}</p>}
 
-            <ul>{shown.map(row)}</ul>
+            <ul>{displayedItems.map(row)}</ul>
 
             {!currentProjectArchived && (
               <form
@@ -1294,6 +1424,16 @@ export default function App() {
 
       {confirming && (
         <ConfirmDelete item={confirming} onCancel={() => setConfirmUid(null)} onConfirm={() => remove(confirming.uid)} />
+      )}
+
+      {autoOrderConfirmationOpen && (
+        <ConfirmDelete
+          title="Auto-order all tasks?"
+          description="This will replace the manual task order across all lists with due-date and priority order."
+          confirmLabel="Auto-order"
+          onCancel={() => setAutoOrderConfirmationOpen(false)}
+          onConfirm={autoOrderTasks}
+        />
       )}
 
       {projectToDelete && (
