@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie'
+import type { SyncSnapshot } from './syncMerge'
 
 // 0 none, 1 low, 2 medium, 3 high.
 // Export maps this to iCalendar PRIORITY: high = 1, medium = 5, low = 9, none = 0.
@@ -58,9 +59,22 @@ export interface List {
   deletedAt: number | null
 }
 
+export interface SyncState {
+  id: 'primary'
+  deviceId: string
+  deviceName: string
+  peerDeviceId: string | null
+  peerName: string | null
+  peerAddress: string | null
+  pairSecret: string | null
+  baseline: SyncSnapshot | null
+  lastSyncAt: number | null
+}
+
 class AppDB extends Dexie {
   items!: Table<Item, string>
   lists!: Table<List, string>
+  syncState!: Table<SyncState, string>
   constructor() {
     super('pocket')
     this.version(1).stores({ items: 'uid, updatedAt, deletedAt' })
@@ -139,10 +153,72 @@ class AppDB extends Dexie {
           item.manualOrder = orderByUid.get(item.uid) ?? 0
         })
       })
+    this.version(8).stores({
+      items: 'uid, updatedAt, deletedAt, listId, parentId, manualOrder',
+      lists: 'uid, updatedAt, deletedAt',
+      syncState: 'id',
+    })
   }
 }
 
 export const db = new AppDB()
+
+export async function getOrCreateSyncState(deviceName = 'Pocket device'): Promise<SyncState> {
+  return db.transaction('rw', db.syncState, async () => {
+    const saved = await db.syncState.get('primary')
+    if (saved) return saved
+
+    const state: SyncState = {
+      id: 'primary',
+      deviceId: crypto.randomUUID(),
+      deviceName,
+      peerDeviceId: null,
+      peerName: null,
+      peerAddress: null,
+      pairSecret: null,
+      baseline: null,
+      lastSyncAt: null,
+    }
+    await db.syncState.add(state)
+    return state
+  })
+}
+
+export async function getSyncSnapshot(): Promise<SyncSnapshot> {
+  const [items, lists] = await Promise.all([db.items.toArray(), db.lists.toArray()])
+  return {
+    items: items.sort((a, b) => a.uid.localeCompare(b.uid)),
+    lists: lists.sort((a, b) => a.uid.localeCompare(b.uid)),
+  }
+}
+
+export async function updateSyncState(patch: Partial<Omit<SyncState, 'id' | 'deviceId'>>): Promise<SyncState> {
+  return db.transaction('rw', db.syncState, async () => {
+    const state = await db.syncState.get('primary')
+    if (!state) throw new Error('Sync is not initialized')
+
+    const updated = { ...state, ...patch }
+    await db.syncState.put(updated)
+    return updated
+  })
+}
+
+export async function saveSyncedSnapshot(snapshot: SyncSnapshot, syncedAt = Date.now()): Promise<void> {
+  await db.transaction('rw', db.items, db.lists, db.syncState, async () => {
+    const state = await db.syncState.get('primary')
+    if (!state) throw new Error('Sync is not initialized')
+
+    await db.items.clear()
+    await db.lists.clear()
+    if (snapshot.items.length) await db.items.bulkPut(snapshot.items)
+    if (snapshot.lists.length) await db.lists.bulkPut(snapshot.lists)
+    await db.syncState.put({
+      ...state,
+      baseline: snapshot,
+      lastSyncAt: syncedAt,
+    })
+  })
+}
 
 // Quick-add default lives in one place so usability tests can change it
 export const DEFAULT_IS_TASK = true

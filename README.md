@@ -55,3 +55,9 @@ npm run tauri:build
 ```
 
 Each GitHub release includes the signed Android APK, Linux AppImage, and Debian package.
+
+## Device sync
+
+The native Android and Linux apps can sync items directly between one pair of devices. Open **Settings > Device Sync** on both devices, create an invitation QR code on one, and scan or paste it on the other. Both apps must remain open and connected to the same Tailscale network; use **Sync now** to transfer changes. Non-overlapping field changes merge automatically, while conflicting edits and delete-versus-edit cases ask which version to keep.
+
+Sync uses the peer's Tailscale IPv4 address and a pairing secret. The apps do not use a central server, and sync is not available in the browser/PWA.
