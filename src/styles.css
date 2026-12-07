@@ -155,12 +155,12 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
 .drag-handle:disabled { opacity: .35; cursor: default; }
 .drag-handle:not(:disabled):active { color: var(--ink); cursor: grabbing; }
 .slot.dragging { opacity: .55; }
-.title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; padding: 14px 4px; transition: color .25s; }
+.title { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 4px; text-align: left; padding: 14px 4px; transition: color .25s; }
 .title .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .description-indicator { display: grid; width: 16px; height: 16px; flex: none; place-items: center; color: var(--muted); }
 .description-indicator svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
 .meta { flex: none; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .85rem; }
-.progress-mark { width: 30px; height: 4px; overflow: hidden; border-radius: 4px; background: var(--rule); }
+.progress-mark { width: 100%; height: 4px; flex: 0 0 100%; overflow: hidden; border-radius: 4px; background: var(--rule); }
 .progress-mark > span { display: block; height: 100%; border-radius: inherit; background: var(--thread); }
 .due.urgent { color: var(--due-urgent); font-weight: 650; }
 .due.soon { color: var(--due-soon); font-weight: 600; }
@@ -305,9 +305,44 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
 .sheet-title { font: inherit; font-size: 1.5rem; font-weight: 650; letter-spacing: -.02em; color: inherit; background: transparent; border: 0; padding: 8px 0; }
 .sheet-title:focus, textarea:focus { outline: none; }
 .markdown-editor { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.markdown-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 4px; color: var(--muted); font-size: .85rem; }
-.markdown-toolbar button { padding: 6px 8px; border: 1px solid var(--rule); border-radius: 7px; color: var(--ink); }
-.subtasks { flex: none; max-height: 220px; overflow-y: auto; padding: 10px 0; border-top: 1px solid var(--rule); }
+.markdown-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-bottom: 8px; color: var(--muted); }
+.markdown-toolbar button {
+  display: grid; min-width: 34px; height: 34px; place-items: center; padding: 4px 7px;
+  border: 1px solid transparent; border-radius: 7px; color: var(--muted); font: inherit; line-height: 1;
+}
+.markdown-toolbar button:hover:not(:disabled), .markdown-toolbar button[aria-pressed='true'] {
+  border-color: var(--rule); background: var(--side); color: var(--ink);
+}
+.markdown-toolbar button:disabled { opacity: .45; cursor: default; }
+.markdown-toolbar button code { font-size: .8rem; }
+.markdown-workspace { flex: 1; min-height: 0; overflow-y: auto; }
+.markdown-workspace .ProseMirror { min-height: 100%; outline: none; overflow-wrap: anywhere; }
+.markdown-workspace .ProseMirror p { margin: .45em 0; }
+.markdown-workspace .ProseMirror > :first-child, .markdown-workspace .ProseMirror li > p { margin-top: 0; }
+.markdown-workspace .ProseMirror li > p { margin-bottom: 0; }
+.markdown-workspace .ProseMirror h1, .markdown-workspace .ProseMirror h2, .markdown-workspace .ProseMirror h3,
+.markdown-workspace .ProseMirror h4, .markdown-workspace .ProseMirror h5, .markdown-workspace .ProseMirror h6 {
+  margin: .7em 0 .35em; line-height: 1.2;
+}
+.markdown-workspace .ProseMirror h1 { font-size: 1.7em; }
+.markdown-workspace .ProseMirror h2 { font-size: 1.4em; }
+.markdown-workspace .ProseMirror h3 { font-size: 1.2em; }
+.markdown-workspace .ProseMirror p.is-editor-empty:first-child::before {
+  float: left; height: 0; color: var(--muted); content: attr(data-placeholder); pointer-events: none;
+}
+.markdown-workspace .ProseMirror ul, .markdown-workspace .ProseMirror ol { margin: .45em 0; padding-left: 1.5em; }
+.markdown-workspace .ProseMirror ul { list-style-type: disc; }
+.markdown-workspace .ProseMirror ol { list-style-type: decimal; }
+.markdown-workspace .ProseMirror ul ul { list-style-type: circle; }
+.markdown-workspace .ProseMirror ul ul ul { list-style-type: square; }
+.markdown-workspace .ProseMirror ol ol { list-style-type: lower-alpha; }
+.markdown-workspace .ProseMirror ol ol ol { list-style-type: lower-roman; }
+.markdown-workspace .ProseMirror li + li { margin-top: .2em; }
+.markdown-workspace .ProseMirror blockquote { margin: .6em 0; padding-left: .9em; border-left: 3px solid var(--rule); color: var(--muted); }
+.markdown-workspace .ProseMirror code { padding: .1em .3em; border-radius: 4px; background: var(--side); font-family: monospace; }
+.markdown-workspace .ProseMirror pre { overflow-x: auto; padding: .7em; border-radius: 8px; background: var(--side); }
+.markdown-workspace .ProseMirror a { color: inherit; text-decoration-color: var(--thread); text-underline-offset: 2px; }
+.subtasks { flex: none; max-height: 220px; overflow-y: auto; padding: 10px 0; }
 .subtasks h2 { margin: 0 0 6px; font-size: .95rem; font-weight: 650; }
 .subtask { display: flex; align-items: center; gap: 8px; min-height: 40px; border-bottom: 1px solid var(--rule); }
 .subtask-check { display: grid; width: 32px; height: 36px; flex: none; place-items: center; }
@@ -328,11 +363,11 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
 .subtask-add button:disabled { opacity: .45; cursor: default; }
 .fields { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); color: var(--muted); font-size: .95rem; }
 .field { display: flex; align-items: center; gap: 8px; }
-.progress-field { display: grid; flex: 1 1 100%; grid-template-columns: auto minmax(80px, 1fr) auto; align-items: center; gap: 10px; }
+.progress-field { display: grid; flex: 1 1 100%; grid-template-columns: auto minmax(80px, 1fr) auto auto; align-items: center; gap: 10px; }
 .progress-field label { color: var(--muted); }
 .progress-field input[type='range'] { width: 100%; accent-color: var(--thread); }
 .progress-field output { min-width: 42px; color: var(--muted); font-size: .85rem; text-align: right; }
-.progress-auto { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; color: var(--muted); font-size: .9rem; }
+.progress-auto { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .85rem; white-space: nowrap; }
 .progress-auto input { width: 16px; height: 16px; margin: 0; accent-color: var(--thread); }
 .date-picker, .time-picker, .priority-picker { position: relative; }
 .date-input, .time-input { display: flex; align-items: center; border: 1px solid var(--rule); border-radius: 8px; }
@@ -377,10 +412,7 @@ header h1 { flex: 1; margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight
 .priority-popover button:hover, .priority-popover button.selected { background: var(--side); }
 .priority-popover .prio { width: 16px; height: 16px; }
 .fields input, .fields select { font: inherit; color: var(--ink); background: transparent; border: 0; padding: 8px 2px; }
-textarea, .preview { flex: 1; overflow: auto; padding: 0; font: inherit; color: inherit; background: transparent; border: 0; resize: none; }
-.preview > :first-child { margin-top: 0; }
-.preview img { max-width: 100%; }
-.preview pre { overflow-x: auto; }
+textarea { flex: 1; overflow: auto; padding: 0; font: inherit; color: inherit; background: transparent; border: 0; resize: none; }
 
 .settings {
   display: flex; min-height: calc(100dvh - 190px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));

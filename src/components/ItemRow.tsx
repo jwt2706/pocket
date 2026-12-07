@@ -171,7 +171,7 @@ export default function ItemRow({
             </span>
           )}
           <span className="text">{item.title}</span>
-          {(due || priority > 0 || progress > 0) && (
+          {(due || priority > 0) && (
             <span className="meta">
               {due && (
                 <span className={`due${dueUrgency ? ` ${dueUrgency}` : ''}`}>
@@ -180,11 +180,11 @@ export default function ItemRow({
                 </span>
               )}
               {priority > 0 && <PriorityMark level={priority} />}
-              {progress > 0 && (
-                <span className="progress-mark" role="img" aria-label={`${progress}% complete`} title={`${progress}% complete`}>
-                  <span style={{ width: `${progress}%` }} />
-                </span>
-              )}
+            </span>
+          )}
+          {item.isTask && (
+            <span className="progress-mark" role="img" aria-label={`${progress}% complete`} title={`${progress}% complete`}>
+              <span style={{ width: `${progress}%` }} />
             </span>
           )}
         </button>

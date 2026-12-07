@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import DOMPurify from 'dompurify'
-import { marked } from 'marked'
+import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
+import StarterKit from '@tiptap/starter-kit'
+import { Markdown } from '@tiptap/markdown'
+import Placeholder from '@tiptap/extension-placeholder'
 import { joinDue, splitDue } from '../utils/due'
 import { addSubtask, db, deleteItem, patch, type Item, type List, type Priority } from '../utils/db'
 import { DatePicker, PriorityPicker, TimePicker, type TimeFormat } from './ItemFields'
@@ -21,7 +23,6 @@ export default function ItemDetail({
   onOpenSubtask: (uid: string) => void
 }) {
   const [title, setTitle] = useState(item.title)
-  const [body, setBody] = useState(item.body)
   const isTask = item.isTask
   const [listId, setListId] = useState(item.listId ?? '')
   const [dueDate, setDueDate] = useState(() => splitDue(item.due).date)
@@ -29,7 +30,6 @@ export default function ItemDetail({
   const [priority, setPriority] = useState<Priority>(item.priority)
   const [progress, setProgress] = useState(item.progress)
   const [progressFromSubtasks, setProgressFromSubtasks] = useState(item.progressFromSubtasks)
-  const [preview, setPreview] = useState(false)
   const [closing, setClosing] = useState(false)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
   const [subtaskTitle, setSubtaskTitle] = useState('')
@@ -37,6 +37,42 @@ export default function ItemDetail({
   const [markdownFocused, setMarkdownFocused] = useState(false)
   const [visibleViewport, setVisibleViewport] = useState<{ height: number; top: number } | null>(null)
   const projectPickerRef = useRef<HTMLDivElement>(null)
+  const editorContent = useRef({ uid: item.uid, body: item.body })
+  const editorExtensions = useMemo(
+    () => [
+      StarterKit,
+      Markdown,
+      Placeholder.configure({ placeholder: 'Write a note. Try # heading, **bold**, or - a list.' }),
+    ],
+    []
+  )
+  const editor = useEditor({
+    extensions: editorExtensions,
+    content: item.body,
+    contentType: 'markdown',
+    editorProps: { attributes: { 'aria-label': 'Note' } },
+    onUpdate: ({ editor: currentEditor }) => {
+      const body = currentEditor.getMarkdown()
+      editorContent.current = { uid: item.uid, body }
+      patch(item.uid, { body })
+    },
+    onFocus: () => setMarkdownFocused(true),
+    onBlur: () => setMarkdownFocused(false),
+  })
+  const activeFormats = useEditorState({
+    editor,
+    selector: ({ editor: currentEditor }) => ({
+      bold: currentEditor?.isActive('bold') ?? false,
+      italic: currentEditor?.isActive('italic') ?? false,
+      strike: currentEditor?.isActive('strike') ?? false,
+      code: currentEditor?.isActive('code') ?? false,
+      heading: currentEditor?.isActive('heading', { level: 2 }) ?? false,
+      bulletList: currentEditor?.isActive('bulletList') ?? false,
+      orderedList: currentEditor?.isActive('orderedList') ?? false,
+      blockquote: currentEditor?.isActive('blockquote') ?? false,
+      codeBlock: currentEditor?.isActive('codeBlock') ?? false,
+    }),
+  })
   const subtasks =
     useLiveQuery(
       () => db.items.where('parentId').equals(item.uid).filter((child) => !child.deletedAt).sortBy('createdAt'),
@@ -44,6 +80,12 @@ export default function ItemDetail({
     ) ?? []
 
   const close = useCallback(() => setClosing(true), [])
+
+  useEffect(() => {
+    if (!editor || (editorContent.current.uid === item.uid && editorContent.current.body === item.body)) return
+    editor.commands.setContent(item.body, { contentType: 'markdown', emitUpdate: false })
+    editorContent.current = { uid: item.uid, body: item.body }
+  }, [editor, item.uid, item.body])
 
   useEffect(() => {
     const viewport = window.visualViewport
@@ -95,7 +137,6 @@ export default function ItemDetail({
     setSubtaskTitle('')
   }
 
-  const html = preview ? DOMPurify.sanitize(marked.parse(body, { async: false }) as string) : ''
   const projectName = lists.find((project) => project.uid === listId)?.name ?? 'No project'
   const subtaskToDelete = subtasks.find((subtask) => subtask.uid === deleteSubtaskUid)
   const displayedProgress = progressFromSubtasks
@@ -165,18 +206,18 @@ export default function ItemDetail({
               }}
             />
             <output htmlFor="task-progress">{displayedProgress}%</output>
+            <label className="progress-auto" title="Calculate progress from subtasks">
+              <input
+                type="checkbox"
+                checked={progressFromSubtasks}
+                onChange={(event) => {
+                  setProgressFromSubtasks(event.target.checked)
+                  patch(item.uid, { progressFromSubtasks: event.target.checked })
+                }}
+              />
+              Auto
+            </label>
           </div>
-          <label className="progress-auto">
-            <input
-              type="checkbox"
-              checked={progressFromSubtasks}
-              onChange={(event) => {
-                setProgressFromSubtasks(event.target.checked)
-                patch(item.uid, { progressFromSubtasks: event.target.checked })
-              }}
-            />
-            Calculate from subtasks
-          </label>
         </div>
       )}
       {isTask && !item.parentId && (
@@ -224,25 +265,120 @@ export default function ItemDetail({
         </section>
       )}
       <section className="markdown-editor" aria-label="Markdown">
-        <div className="markdown-toolbar">
-          <span>Markdown</span>
-          <button onClick={() => setPreview(!preview)}>{preview ? 'Edit' : 'Preview'}</button>
+        <div className="markdown-toolbar" role="group" aria-label="Text formatting">
+          <button
+            type="button"
+            aria-label="Bold"
+            title="Bold"
+            aria-pressed={activeFormats?.bold ?? false}
+            disabled={!editor}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => editor?.chain().focus().toggleBold().run()}
+          >
+            <strong>B</strong>
+          </button>
+          <button
+            type="button"
+            aria-label="Italic"
+            title="Italic"
+            aria-pressed={activeFormats?.italic ?? false}
+            disabled={!editor}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => editor?.chain().focus().toggleItalic().run()}
+          >
+            <em>I</em>
+          </button>
+          <button
+            type="button"
+            aria-label="Strikethrough"
+            title="Strikethrough"
+            aria-pressed={activeFormats?.strike ?? false}
+            disabled={!editor}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => editor?.chain().focus().toggleStrike().run()}
+          >
+            <s>S</s>
+          </button>
+          <button
+            type="button"
+            aria-label="Inline code"
+            title="Inline code"
+            aria-pressed={activeFormats?.code ?? false}
+            disabled={!editor}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => editor?.chain().focus().toggleCode().run()}
+          >
+            <code>{'</>'}</code>
+          </button>
+          <button
+            type="button"
+            aria-label="Heading 2"
+            title="Heading 2"
+            aria-pressed={activeFormats?.heading ?? false}
+            disabled={!editor}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
+          >
+            H2
+          </button>
+          <button
+            type="button"
+            aria-label="Bulleted list"
+            title="Bulleted list"
+            aria-pressed={activeFormats?.bulletList ?? false}
+            disabled={!editor}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => editor?.chain().focus().toggleBulletList().run()}
+          >
+            •
+          </button>
+          <button
+            type="button"
+            aria-label="Numbered list"
+            title="Numbered list"
+            aria-pressed={activeFormats?.orderedList ?? false}
+            disabled={!editor}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+          >
+            1.
+          </button>
+          <button
+            type="button"
+            aria-label="Quote"
+            title="Quote"
+            aria-pressed={activeFormats?.blockquote ?? false}
+            disabled={!editor}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => editor?.chain().focus().toggleBlockquote().run()}
+          >
+            &gt;
+          </button>
+          <button
+            type="button"
+            aria-label="Code block"
+            title="Code block"
+            aria-pressed={activeFormats?.codeBlock ?? false}
+            disabled={!editor}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => editor?.chain().focus().toggleCodeBlock().run()}
+          >
+            {'{}'}
+          </button>
+          <button
+            type="button"
+            aria-label="Insert divider"
+            title="Insert divider"
+            disabled={!editor}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => editor?.chain().focus().setHorizontalRule().run()}
+          >
+            —
+          </button>
         </div>
-        {preview ? (
-          <div className="preview" dangerouslySetInnerHTML={{ __html: html }} />
-        ) : (
-          <textarea
-            value={body}
-            onChange={(e) => {
-              setBody(e.target.value)
-              patch(item.uid, { body: e.target.value })
-            }}
-            placeholder="Write a note. Markdown works."
-            aria-label="Note"
-            onFocus={() => setMarkdownFocused(true)}
-            onBlur={() => setMarkdownFocused(false)}
-          />
-        )}
+        <div className="markdown-workspace">
+          <EditorContent editor={editor} />
+        </div>
       </section>
       <div className="bar">
         <div className="project-picker" ref={projectPickerRef}>
