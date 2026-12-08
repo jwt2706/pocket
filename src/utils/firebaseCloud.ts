@@ -1,6 +1,5 @@
 import { getApp, getApps, initializeApp, type FirebaseOptions } from 'firebase/app'
 import {
-  createUserWithEmailAndPassword,
   getAuth,
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -29,11 +28,11 @@ export function observeFirebaseAuth(config: FirebaseOptions, callback: (user: Us
   return onAuthStateChanged(getAuth(getFirebaseApp(config)), callback)
 }
 
-export async function registerFirebaseUser(config: FirebaseOptions, email: string, password: string) {
-  await createUserWithEmailAndPassword(getAuth(getFirebaseApp(config)), email, password)
-}
-
-export async function signInFirebaseUser(config: FirebaseOptions, email: string, password: string) {
+export async function connectFirebaseUser(
+  config: FirebaseOptions,
+  email: string,
+  password: string
+): Promise<void> {
   await signInWithEmailAndPassword(getAuth(getFirebaseApp(config)), email, password)
 }
 

@@ -475,8 +475,11 @@ textarea { flex: 1; overflow: auto; padding: 0; font: inherit; color: inherit; b
   background: var(--paper); color: var(--ink);
 }
 .firebase-config-input { font: .82rem/1.4 monospace; overflow-wrap: anywhere; }
-.firebase-help, .firebase-status { margin: 0; color: var(--muted); font-size: .86rem; overflow-wrap: anywhere; }
-.firebase-help code { overflow-wrap: anywhere; }
+.firebase-status { margin: 0; color: var(--muted); font-size: .86rem; overflow-wrap: anywhere; }
+.firebase-feedback { margin: 0; font-size: .88rem; overflow-wrap: anywhere; }
+.firebase-feedback.error { color: var(--due-urgent); }
+.firebase-feedback.success { color: var(--thread); }
+.firebase-feedback.status { color: var(--muted); }
 .firebase-account, .firebase-auth { display: grid; justify-items: start; gap: 10px; }
 .firebase-account p { margin: 0; overflow-wrap: anywhere; }
 .firebase-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

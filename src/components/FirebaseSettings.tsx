@@ -1,74 +1,87 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../utils/db'
+import { getFirebaseErrorMessage } from '../utils/firebaseErrors'
 import type { FirebaseSyncManager } from '../utils/useFirebaseSync'
 
 export default function FirebaseSettings({ firebase }: { firebase: FirebaseSyncManager }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [action, setAction] = useState<'connect' | 'sync' | 'signout' | null>(null)
+  const [feedback, setFeedback] = useState<{
+    kind: 'status' | 'success' | 'error'
+    message: string
+  } | null>(null)
   const lastSync = useLiveQuery(
     () => firebase.syncStateId ? db.firebaseSyncState.get(firebase.syncStateId) : undefined,
     [firebase.syncStateId]
   )
 
-  async function runAuth(action: () => Promise<void>) {
-    setError('')
-    setBusy(true)
+  async function connect() {
+    setAction('connect')
+    setFeedback({ kind: 'status', message: 'Saving config and signing in…' })
     try {
-      await action()
+      await firebase.connect(firebase.configText, email.trim(), password)
       setPassword('')
-    } catch (authError) {
-      setError(authError instanceof Error ? authError.message : 'Firebase authentication failed.')
+      setFeedback({
+        kind: 'success',
+        message: 'Signed in. Select Sync now to sync your items.',
+      })
+    } catch (error) {
+      setFeedback({ kind: 'error', message: getFirebaseErrorMessage(error) })
     } finally {
-      setBusy(false)
-    }
-  }
-
-  function saveConfig() {
-    setError('')
-    try {
-      firebase.saveConfiguration(firebase.configText)
-    } catch (configError) {
-      setError(configError instanceof Error ? configError.message : 'Unable to save Firebase config.')
+      setAction(null)
     }
   }
 
   async function syncNow() {
-    setError('')
-    setBusy(true)
+    setAction('sync')
+    setFeedback({ kind: 'status', message: 'Syncing with Firebase…' })
     try {
-      await firebase.syncNow()
-    } catch (syncError) {
-      setError(syncError instanceof Error ? syncError.message : 'Unable to sync with Firebase.')
+      const synced = await firebase.syncNow()
+      setFeedback(synced
+        ? { kind: 'success', message: 'Synced successfully.' }
+        : { kind: 'status', message: 'Resolve the conflicts to finish syncing.' })
+    } catch (error) {
+      setFeedback({ kind: 'error', message: getFirebaseErrorMessage(error) })
     } finally {
-      setBusy(false)
+      setAction(null)
+    }
+  }
+
+  async function signOut() {
+    setAction('signout')
+    setFeedback({ kind: 'status', message: 'Signing out…' })
+    try {
+      await firebase.signOut()
+      setPassword('')
+      setFeedback({ kind: 'success', message: 'Signed out.' })
+    } catch (error) {
+      setFeedback({ kind: 'error', message: getFirebaseErrorMessage(error) })
+    } finally {
+      setAction(null)
     }
   }
 
   return (
     <section className="settings-section firebase-settings" aria-labelledby="firebase-heading">
       <h2 id="firebase-heading">Firebase Sync</h2>
-      <label className="firebase-label" htmlFor="firebase-config">Firebase config (JSON)</label>
+      <label className="firebase-label" htmlFor="firebase-config">Firebase config (paste from Firebase Console)</label>
       <textarea
         id="firebase-config"
         className="firebase-config-input"
         value={firebase.configText}
-        onChange={(event) => firebase.setConfigText(event.target.value)}
+        onChange={(event) => {
+          firebase.editConfig(event.target.value)
+          setFeedback(null)
+        }}
         rows={6}
         spellCheck={false}
         placeholder={'{\n  "apiKey": "...",\n  "authDomain": "...",\n  "projectId": "...",\n  "appId": "..."\n}'}
       />
-      <button
-        type="button"
-        className="save-settings"
-        disabled={busy || firebase.busy}
-        onClick={() => void saveConfig()}
-      >
-        Save config
-      </button>
-      {firebase.configError && <p className="firebase-status" role="alert">{firebase.configError}</p>}
+      {firebase.configError && !feedback && (
+        <p className="firebase-feedback error" role="alert">{firebase.configError}</p>
+      )}
 
       {firebase.user ? (
         <div className="firebase-account">
@@ -80,31 +93,42 @@ export default function FirebaseSettings({ firebase }: { firebase: FirebaseSyncM
             <button
               type="button"
               className="save-settings"
-              disabled={!firebase.configurationSaved || busy || firebase.busy}
+              disabled={!firebase.configurationSaved || action !== null || firebase.busy}
               onClick={() => void syncNow()}
             >
-              {busy || firebase.busy ? 'Syncing…' : 'Sync now'}
+              {action === 'sync' || firebase.busy ? 'Syncing…' : 'Sync now'}
             </button>
             <button
               type="button"
               className="quiet"
-              disabled={busy || firebase.busy}
-              onClick={() => void runAuth(firebase.signOut)}
+              disabled={action !== null || firebase.busy}
+              onClick={() => void signOut()}
             >
-              Sign out
+              {action === 'signout' ? 'Signing out…' : 'Sign out'}
             </button>
           </div>
         </div>
       ) : (
-        <div className="firebase-auth">
+        <form
+          className="firebase-auth"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void connect()
+          }}
+        >
           <label className="firebase-label" htmlFor="firebase-email">Firebase account email</label>
           <input
             id="firebase-email"
             className="firebase-auth-input"
             type="email"
             autoComplete="email"
+            required
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={(event) => {
+              setEmail(event.target.value)
+              firebase.clearStatus()
+              setFeedback(null)
+            }}
           />
           <label className="firebase-label" htmlFor="firebase-password">Password</label>
           <input
@@ -112,30 +136,32 @@ export default function FirebaseSettings({ firebase }: { firebase: FirebaseSyncM
             className="firebase-auth-input"
             type="password"
             autoComplete="current-password"
+            required
             value={password}
-            onChange={(event) => setPassword(event.target.value)}
+            onChange={(event) => {
+              setPassword(event.target.value)
+              firebase.clearStatus()
+              setFeedback(null)
+            }}
           />
           <div className="firebase-actions">
             <button
-              type="button"
+              type="submit"
               className="save-settings"
-              disabled={!firebase.configurationSaved || !email.trim() || !password || busy}
-              onClick={() => void runAuth(() => firebase.signIn(email.trim(), password))}
+              disabled={!firebase.configText.trim() || !email.trim() || !password || action !== null}
             >
-              Sign in
-            </button>
-            <button
-              type="button"
-              className="quiet"
-              disabled={!firebase.configurationSaved || !email.trim() || !password || busy}
-              onClick={() => void runAuth(() => firebase.createAccount(email.trim(), password))}
-            >
-              Create account
+              {action === 'connect' ? 'Connecting…' : 'Save'}
             </button>
           </div>
-        </div>
+        </form>
       )}
-      <p className="firebase-status" role="status">{error || firebase.status}</p>
+      {feedback ? (
+        <p className={`firebase-feedback ${feedback.kind}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>
+          {feedback.message}
+        </p>
+      ) : firebase.status && (
+        <p className="firebase-status" role="status">{firebase.status}</p>
+      )}
     </section>
   )
 }

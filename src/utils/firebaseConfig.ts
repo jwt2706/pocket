@@ -16,14 +16,37 @@ function requiredStringField(config: Record<string, unknown>, key: string): stri
   return value
 }
 
-export function parseFirebaseConfig(value: string): FirebaseOptions {
-  let parsed: unknown
+function parseConfigObject(value: string): unknown {
   try {
-    parsed = JSON.parse(value)
+    return JSON.parse(value)
   } catch {
-    throw new Error('Enter a valid JSON Firebase web app config.')
-  }
+    const openingBrace = value.indexOf('{')
+    const closingBrace = value.lastIndexOf('}')
+    if (openingBrace < 0 || closingBrace <= openingBrace) {
+      throw new Error('Paste the Firebase config from Project settings > Your apps.')
+    }
 
+    const config: Record<string, unknown> = {}
+    const properties = /(?:^|,)\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z_$][\w$]*))\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g
+    const body = value.slice(openingBrace + 1, closingBrace)
+    for (const match of body.matchAll(properties)) {
+      const key = match[1] ?? match[2] ?? match[3]
+      const literal = match[4]
+      if (key in config) throw new Error(`Firebase config contains a duplicate ${key} field.`)
+      config[key] = literal.startsWith('"')
+        ? JSON.parse(literal)
+        : literal.slice(1, -1).replace(/\\(['\\])/g, '$1')
+    }
+
+    if (!Object.keys(config).length) {
+      throw new Error('Paste the Firebase config from Project settings > Your apps.')
+    }
+    return config
+  }
+}
+
+export function parseFirebaseConfig(value: string): FirebaseOptions {
+  const parsed = parseConfigObject(value)
   if (!isRecord(parsed)) {
     throw new Error('Firebase config must be a JSON object.')
   }

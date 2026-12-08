@@ -62,7 +62,17 @@ export function useFirebaseSync() {
     }
   }, [config])
 
-  function saveConfiguration(value: string) {
+  function editConfig(value: string) {
+    setConfigText(value)
+    setConfigError('')
+    setStatus('')
+  }
+
+  function clearStatus() {
+    setStatus('')
+  }
+
+  async function connect(value: string, email: string, password: string): Promise<void> {
     const parsed = parseFirebaseConfig(value)
     window.localStorage.setItem(FIREBASE_CONFIG_KEY, value)
     setConfigText(value)
@@ -72,19 +82,15 @@ export function useFirebaseSync() {
     setUser(null)
     userRef.current = null
     setPending(null)
-    setStatus('Firebase config saved. Sign in to connect your Pocket data.')
-  }
-
-  async function createAccount(email: string, password: string) {
-    if (!config) throw new Error('Save a valid Firebase config first.')
-    const { registerFirebaseUser } = await import('./firebaseCloud')
-    await registerFirebaseUser(config, email, password)
-  }
-
-  async function signIn(email: string, password: string) {
-    if (!config) throw new Error('Save a valid Firebase config first.')
-    const { signInFirebaseUser } = await import('./firebaseCloud')
-    await signInFirebaseUser(config, email, password)
+    setStatus('Connecting to Firebase…')
+    try {
+      const { connectFirebaseUser } = await import('./firebaseCloud')
+      await connectFirebaseUser(parsed, email, password)
+      setStatus(`Signed in as ${email}.`)
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Unable to connect to Firebase.')
+      throw error
+    }
   }
 
   async function signOut() {
@@ -109,7 +115,7 @@ export function useFirebaseSync() {
     setStatus(`Firebase data synced at ${new Date(syncedAt).toLocaleString()}.`)
   }
 
-  async function syncNow() {
+  async function syncNow(): Promise<boolean> {
     const activeUser = userRef.current
     const activeConfig = config
     if (!activeConfig || !activeUser) throw new Error('Sign in to Firebase before syncing.')
@@ -129,9 +135,10 @@ export function useFirebaseSync() {
       if (merge.conflicts.length) {
         setPending({ merge, remote, userId: activeUser.uid, config: activeConfig })
         setStatus('Resolve the cloud conflicts to finish syncing.')
-        return
+        return false
       }
       await commitSnapshot(activeUser.uid, activeConfig, merge.snapshot, remote)
+      return true
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'Unable to sync with Firebase.')
       throw error
@@ -166,15 +173,14 @@ export function useFirebaseSync() {
     configText,
     configurationSaved: !!config && configText === savedConfigText,
     configError,
-    setConfigText,
-    saveConfiguration,
+    editConfig,
+    clearStatus,
+    connect,
     user,
     syncStateId,
     status,
     busy,
     pending,
-    createAccount,
-    signIn,
     signOut,
     syncNow,
     resolveConflicts,
