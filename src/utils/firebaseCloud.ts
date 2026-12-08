@@ -11,6 +11,7 @@ import {
   doc,
   getDocs,
   getFirestore,
+  onSnapshot,
   writeBatch,
 } from 'firebase/firestore'
 import type { Item, List } from './db'
@@ -26,6 +27,21 @@ function getFirebaseApp(config: FirebaseOptions) {
 
 export function observeFirebaseAuth(config: FirebaseOptions, callback: (user: User | null) => void) {
   return onAuthStateChanged(getAuth(getFirebaseApp(config)), callback)
+}
+
+export function observeFirebaseChanges(
+  config: FirebaseOptions,
+  userId: string,
+  onChange: () => void,
+  onError: (error: unknown) => void
+): () => void {
+  const firestore = getFirestore(getFirebaseApp(config))
+  const stopItems = onSnapshot(collection(firestore, 'users', userId, 'items'), onChange, onError)
+  const stopLists = onSnapshot(collection(firestore, 'users', userId, 'lists'), onChange, onError)
+  return () => {
+    stopItems()
+    stopLists()
+  }
 }
 
 export async function connectFirebaseUser(
@@ -105,6 +121,12 @@ function isStoredSnapshot(value: unknown): value is SyncSnapshot {
   return true
 }
 
+function sameRecord(a: Item | List, b: Item | List): boolean {
+  const canonicalize = (record: Item | List) =>
+    JSON.stringify(Object.entries(record).sort(([left], [right]) => left.localeCompare(right)))
+  return canonicalize(a) === canonicalize(b)
+}
+
 export async function readFirebaseSnapshot(config: FirebaseOptions, userId: string): Promise<SyncSnapshot> {
   const firestore = getFirestore(getFirebaseApp(config))
   const [items, lists] = await Promise.all([
@@ -133,9 +155,21 @@ export async function writeFirebaseSnapshot(
   previous: SyncSnapshot
 ): Promise<void> {
   const firestore = getFirestore(getFirebaseApp(config))
+  const previousItems = new Map(previous.items.map((item) => [item.uid, item]))
+  const previousLists = new Map(previous.lists.map((list) => [list.uid, list]))
   const operations: Array<{ path: string; data?: Item | List }> = [
-    ...snapshot.items.map((item) => ({ path: `items/${item.uid}`, data: item })),
-    ...snapshot.lists.map((list) => ({ path: `lists/${list.uid}`, data: list })),
+    ...snapshot.items
+      .filter((item) => {
+        const old = previousItems.get(item.uid)
+        return !old || !sameRecord(old, item)
+      })
+      .map((item) => ({ path: `items/${item.uid}`, data: item })),
+    ...snapshot.lists
+      .filter((list) => {
+        const old = previousLists.get(list.uid)
+        return !old || !sameRecord(old, list)
+      })
+      .map((list) => ({ path: `lists/${list.uid}`, data: list })),
     ...previous.items
       .filter((item) => !snapshot.items.some((current) => current.uid === item.uid))
       .map((item) => ({ path: `items/${item.uid}` })),

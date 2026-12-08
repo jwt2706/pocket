@@ -483,6 +483,25 @@ textarea { flex: 1; overflow: auto; padding: 0; font: inherit; color: inherit; b
 .firebase-account, .firebase-auth { display: grid; justify-items: start; gap: 10px; }
 .firebase-account p { margin: 0; overflow-wrap: anywhere; }
 .firebase-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.firebase-sync-indicator {
+  position: relative; display: grid; flex: none; width: 24px; height: 24px; place-items: center;
+  color: var(--muted);
+}
+.firebase-sync-indicator svg {
+  width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.firebase-sync-indicator.synced { color: var(--thread); }
+.firebase-sync-indicator.offline, .firebase-sync-indicator.error, .firebase-sync-indicator.conflict {
+  color: var(--due-urgent);
+}
+.firebase-sync-indicator.syncing { color: var(--thread); }
+.firebase-sync-spinner {
+  position: absolute; top: -1px; right: -2px; width: 10px; height: 10px;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  background: var(--paper); animation: firebase-spin .8s linear infinite;
+}
+@keyframes firebase-spin { to { transform: rotate(360deg); } }
 .firebase-conflict-scrim {
   position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; overflow: auto;
   padding: 16px; background: rgb(0 0 0 / .45);

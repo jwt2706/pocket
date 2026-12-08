@@ -2,12 +2,14 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../utils/db'
 import { getFirebaseErrorMessage } from '../utils/firebaseErrors'
+import { ConfirmDelete } from './ConfirmDialogs'
 import type { FirebaseSyncManager } from '../utils/useFirebaseSync'
 
 export default function FirebaseSettings({ firebase }: { firebase: FirebaseSyncManager }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [action, setAction] = useState<'connect' | 'sync' | 'signout' | null>(null)
+  const [action, setAction] = useState<'connect' | 'signout' | null>(null)
+  const [confirmSignOut, setConfirmSignOut] = useState(false)
   const [feedback, setFeedback] = useState<{
     kind: 'status' | 'success' | 'error'
     message: string
@@ -25,23 +27,8 @@ export default function FirebaseSettings({ firebase }: { firebase: FirebaseSyncM
       setPassword('')
       setFeedback({
         kind: 'success',
-        message: 'Signed in. Select Sync now to sync your items.',
+        message: 'Signed in. Your items will sync automatically.',
       })
-    } catch (error) {
-      setFeedback({ kind: 'error', message: getFirebaseErrorMessage(error) })
-    } finally {
-      setAction(null)
-    }
-  }
-
-  async function syncNow() {
-    setAction('sync')
-    setFeedback({ kind: 'status', message: 'Syncing with Firebase…' })
-    try {
-      const synced = await firebase.syncNow()
-      setFeedback(synced
-        ? { kind: 'success', message: 'Synced successfully.' }
-        : { kind: 'status', message: 'Resolve the conflicts to finish syncing.' })
     } catch (error) {
       setFeedback({ kind: 'error', message: getFirebaseErrorMessage(error) })
     } finally {
@@ -92,19 +79,11 @@ export default function FirebaseSettings({ firebase }: { firebase: FirebaseSyncM
           <div className="firebase-actions">
             <button
               type="button"
-              className="save-settings"
-              disabled={!firebase.configurationSaved || action !== null || firebase.busy}
-              onClick={() => void syncNow()}
-            >
-              {action === 'sync' || firebase.busy ? 'Syncing…' : 'Sync now'}
-            </button>
-            <button
-              type="button"
               className="quiet"
               disabled={action !== null || firebase.busy}
-              onClick={() => void signOut()}
+              onClick={() => setConfirmSignOut(true)}
             >
-              {action === 'signout' ? 'Signing out…' : 'Sign out'}
+              Sign out
             </button>
           </div>
         </div>
@@ -150,7 +129,7 @@ export default function FirebaseSettings({ firebase }: { firebase: FirebaseSyncM
               className="save-settings"
               disabled={!firebase.configText.trim() || !email.trim() || !password || action !== null}
             >
-              {action === 'connect' ? 'Connecting…' : 'Save'}
+              {action === 'connect' ? 'Connecting…' : 'Save & sign in'}
             </button>
           </div>
         </form>
@@ -161,6 +140,18 @@ export default function FirebaseSettings({ firebase }: { firebase: FirebaseSyncM
         </p>
       ) : firebase.status && (
         <p className="firebase-status" role="status">{firebase.status}</p>
+      )}
+      {confirmSignOut && (
+        <ConfirmDelete
+          title="Sign out of Firebase?"
+          description="Your local items will stay on this device."
+          confirmLabel="Sign out"
+          onCancel={() => setConfirmSignOut(false)}
+          onConfirm={() => {
+            setConfirmSignOut(false)
+            return signOut()
+          }}
+        />
       )}
     </section>
   )

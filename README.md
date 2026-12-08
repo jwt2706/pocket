@@ -75,7 +75,6 @@ service cloud.firestore {
 
 4. In Firebase **Authentication > Users**, select **Add user** and create the email/password account you will use on your devices. Pocket signs in to existing accounts; it does not create accounts.
 5. On each device, open **Settings > Firebase Sync**, paste the config shown under **Your apps** (JSON or the `const firebaseConfig = { ... }` snippet both work), enter the account email and password, and select **Save**.
-6. Select **Sync now** to merge changes with Firestore. Pocket keeps a local copy for offline use; sync is manual, and conflicting edits ask which version to keep.
 
 The Firestore rules above prevent other accounts from reading or changing your records. Each signed-in user can access only their own `users/{uid}` data.
 

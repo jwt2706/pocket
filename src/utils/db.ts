@@ -173,16 +173,33 @@ export async function getFirebaseSyncState(userId: string): Promise<FirebaseSync
   return db.firebaseSyncState.get(userId)
 }
 
+function recordsEqual<T extends Item | List>(a: T[], b: T[]): boolean {
+  if (a.length !== b.length) return false
+  const byUid = new Map(b.map((record) => [record.uid, record]))
+  return a.every((record) => {
+    const other = byUid.get(record.uid)
+    if (!other) return false
+    const fields = (value: T) =>
+      JSON.stringify(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)))
+    return fields(record) === fields(other)
+  })
+}
+
 export async function saveFirebaseSnapshot(
   userId: string,
   snapshot: SyncSnapshot,
   syncedAt = Date.now()
 ): Promise<void> {
   await db.transaction('rw', db.items, db.lists, db.firebaseSyncState, async () => {
-    await db.items.clear()
-    await db.lists.clear()
-    if (snapshot.items.length) await db.items.bulkPut(snapshot.items)
-    if (snapshot.lists.length) await db.lists.bulkPut(snapshot.lists)
+    const [currentItems, currentLists] = await Promise.all([db.items.toArray(), db.lists.toArray()])
+    if (!recordsEqual(currentItems, snapshot.items)) {
+      await db.items.clear()
+      if (snapshot.items.length) await db.items.bulkPut(snapshot.items)
+    }
+    if (!recordsEqual(currentLists, snapshot.lists)) {
+      await db.lists.clear()
+      if (snapshot.lists.length) await db.lists.bulkPut(snapshot.lists)
+    }
     await db.firebaseSyncState.put({
       id: userId,
       baseline: snapshot,

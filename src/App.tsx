@@ -42,6 +42,7 @@ import { extractTaskDueFromText } from './utils/taskDueFromText'
 import { useFirebaseSync } from './utils/useFirebaseSync'
 import FirebaseSettings from './components/FirebaseSettings'
 import FirebaseConflictPrompt from './components/FirebaseConflictPrompt'
+import FirebaseSyncIndicator from './components/FirebaseSyncIndicator'
 import './styles.css'
 
 type Undo = { uid: string; kind: 'done' | 'deleted'; relatedUids?: string[] } | null
@@ -1047,6 +1048,7 @@ export default function App() {
       <main>
         <header>
           <h1>{settingsOpen ? 'Settings' : title}</h1>
+          {!settingsOpen && <FirebaseSyncIndicator state={firebase.indicatorState} />}
           {settingsOpen && settingsDirty && (
             <button className="save-settings" onClick={saveSettings}>
               Save
