@@ -13,7 +13,6 @@ export const PRIORITIES: { value: Priority; label: string }[] = [
 ]
 
 // One kind of thing: a note that can also be a task.
-// uid, updatedAt and deletedAt are here so sync can be added later without changing the schema.
 export interface Item {
   uid: string
   title: string
@@ -59,14 +58,8 @@ export interface List {
   deletedAt: number | null
 }
 
-export interface SyncState {
-  id: 'primary'
-  deviceId: string
-  deviceName: string
-  peerDeviceId: string | null
-  peerName: string | null
-  peerAddress: string | null
-  pairSecret: string | null
+export interface FirebaseSyncState {
+  id: string
   baseline: SyncSnapshot | null
   lastSyncAt: number | null
 }
@@ -74,7 +67,7 @@ export interface SyncState {
 class AppDB extends Dexie {
   items!: Table<Item, string>
   lists!: Table<List, string>
-  syncState!: Table<SyncState, string>
+  firebaseSyncState!: Table<FirebaseSyncState, string>
   constructor() {
     super('pocket')
     this.version(1).stores({ items: 'uid, updatedAt, deletedAt' })
@@ -158,31 +151,15 @@ class AppDB extends Dexie {
       lists: 'uid, updatedAt, deletedAt',
       syncState: 'id',
     })
+    this.version(9).stores({
+      items: 'uid, updatedAt, deletedAt, listId, parentId, manualOrder',
+      lists: 'uid, updatedAt, deletedAt',
+      firebaseSyncState: 'id',
+    })
   }
 }
 
 export const db = new AppDB()
-
-export async function getOrCreateSyncState(deviceName = 'Pocket device'): Promise<SyncState> {
-  return db.transaction('rw', db.syncState, async () => {
-    const saved = await db.syncState.get('primary')
-    if (saved) return saved
-
-    const state: SyncState = {
-      id: 'primary',
-      deviceId: crypto.randomUUID(),
-      deviceName,
-      peerDeviceId: null,
-      peerName: null,
-      peerAddress: null,
-      pairSecret: null,
-      baseline: null,
-      lastSyncAt: null,
-    }
-    await db.syncState.add(state)
-    return state
-  })
-}
 
 export async function getSyncSnapshot(): Promise<SyncSnapshot> {
   const [items, lists] = await Promise.all([db.items.toArray(), db.lists.toArray()])
@@ -192,28 +169,22 @@ export async function getSyncSnapshot(): Promise<SyncSnapshot> {
   }
 }
 
-export async function updateSyncState(patch: Partial<Omit<SyncState, 'id' | 'deviceId'>>): Promise<SyncState> {
-  return db.transaction('rw', db.syncState, async () => {
-    const state = await db.syncState.get('primary')
-    if (!state) throw new Error('Sync is not initialized')
-
-    const updated = { ...state, ...patch }
-    await db.syncState.put(updated)
-    return updated
-  })
+export async function getFirebaseSyncState(userId: string): Promise<FirebaseSyncState | undefined> {
+  return db.firebaseSyncState.get(userId)
 }
 
-export async function saveSyncedSnapshot(snapshot: SyncSnapshot, syncedAt = Date.now()): Promise<void> {
-  await db.transaction('rw', db.items, db.lists, db.syncState, async () => {
-    const state = await db.syncState.get('primary')
-    if (!state) throw new Error('Sync is not initialized')
-
+export async function saveFirebaseSnapshot(
+  userId: string,
+  snapshot: SyncSnapshot,
+  syncedAt = Date.now()
+): Promise<void> {
+  await db.transaction('rw', db.items, db.lists, db.firebaseSyncState, async () => {
     await db.items.clear()
     await db.lists.clear()
     if (snapshot.items.length) await db.items.bulkPut(snapshot.items)
     if (snapshot.lists.length) await db.lists.bulkPut(snapshot.lists)
-    await db.syncState.put({
-      ...state,
+    await db.firebaseSyncState.put({
+      id: userId,
       baseline: snapshot,
       lastSyncAt: syncedAt,
     })

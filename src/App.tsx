@@ -39,9 +39,9 @@ import {
 } from './utils/speechRecognition'
 import { AndroidSpeechRecognition } from './utils/androidSpeechRecognition'
 import { extractTaskDueFromText } from './utils/taskDueFromText'
-import { useSyncManager } from './utils/useSyncManager'
-import SyncSettings from './components/SyncSettings'
-import SyncConflictPrompt from './components/SyncConflictPrompt'
+import { useFirebaseSync } from './utils/useFirebaseSync'
+import FirebaseSettings from './components/FirebaseSettings'
+import FirebaseConflictPrompt from './components/FirebaseConflictPrompt'
 import './styles.css'
 
 type Undo = { uid: string; kind: 'done' | 'deleted'; relatedUids?: string[] } | null
@@ -84,7 +84,7 @@ function readSavedTimeFormat(): TimeFormat {
 export default function App() {
   const items = useLiveQuery(() => db.items.filter((i) => !i.deletedAt).sortBy('createdAt'), [])
   const lists = useLiveQuery(() => db.lists.filter((l) => !l.deletedAt).sortBy('createdAt'), []) ?? []
-  const sync = useSyncManager()
+  const firebase = useFirebaseSync()
   const [view, setView] = useState('all') // 'all' | 'tasks' | 'notes' | project uid
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pendingView, setPendingView] = useState<string | null>(null)
@@ -1194,7 +1194,7 @@ export default function App() {
                 />
               </label>
             </section>
-            <SyncSettings sync={sync} />
+            <FirebaseSettings firebase={firebase} />
             <footer className="settings-footer">
               <a href="https://github.com/jwt2706/pocket" target="_blank" rel="noreferrer">
                 Pocket on GitHub
@@ -1416,12 +1416,7 @@ export default function App() {
         )}
       </main>
 
-      {sync.busy && !sync.pendingIncoming && (
-        <div className="sync-busy-scrim" role="status">
-          Syncing Pocket data…
-        </div>
-      )}
-      <SyncConflictPrompt sync={sync} />
+      <FirebaseConflictPrompt firebase={firebase} />
 
       {opened && (
         <ItemDetail

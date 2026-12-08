@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import type { SyncManager } from '../utils/useSyncManager'
 import type { SyncConflict } from '../utils/syncMerge'
+import type { FirebaseSyncManager } from '../utils/useFirebaseSync'
 
 function formatValue(conflict: SyncConflict, value: unknown): string {
   if (conflict.field === '$record') {
@@ -17,12 +17,9 @@ function formatValue(conflict: SyncConflict, value: unknown): string {
   return String(value)
 }
 
-function SyncConflictDialog({
-  pending,
-  sync,
-}: {
-  pending: NonNullable<SyncManager['pendingIncoming']>
-  sync: SyncManager
+function SyncConflictDialog({ pending, firebase }: {
+  pending: NonNullable<FirebaseSyncManager['pending']>
+  firebase: FirebaseSyncManager
 }) {
   const [choices, setChoices] = useState<Record<string, 'local' | 'remote'>>({})
   const [resolving, setResolving] = useState(false)
@@ -33,7 +30,7 @@ function SyncConflictDialog({
     setResolving(true)
     setError('')
     try {
-      await sync.resolveIncoming(choices)
+      await firebase.resolveConflicts(choices)
     } catch (resolveError) {
       setError(resolveError instanceof Error ? resolveError.message : 'Unable to apply conflict choices.')
     } finally {
@@ -42,17 +39,16 @@ function SyncConflictDialog({
   }
 
   return (
-    <div className="sync-conflict-scrim">
-      <section className="sync-conflict-dialog" role="dialog" aria-modal="true" aria-labelledby="sync-conflict-title">
-        <h2 id="sync-conflict-title">Resolve sync conflicts</h2>
+    <div className="firebase-conflict-scrim">
+      <section className="firebase-conflict-dialog" role="dialog" aria-modal="true" aria-labelledby="firebase-conflict-title">
+        <h2 id="firebase-conflict-title">Resolve Firebase conflicts</h2>
         <p>
-          Both devices changed the same information. Choose which value to keep for each conflict with{' '}
-          <strong>{pending.request.deviceName}</strong>.
+          This device and the Firebase copy changed the same information. Choose which value to keep for each conflict.
         </p>
-        {error && <p className="sync-status" role="alert">{error}</p>}
-        <div className="sync-conflict-list">
+        {error && <p className="firebase-status" role="alert">{error}</p>}
+        <div className="firebase-conflict-list">
           {pending.merge.conflicts.map((conflict) => (
-            <fieldset className="sync-conflict" key={conflict.key}>
+            <fieldset className="firebase-conflict" key={conflict.key}>
               <legend>{conflict.field === '$record' ? 'Delete versus edit' : `${conflict.entity}: ${conflict.field}`}</legend>
               <label>
                 <input
@@ -74,15 +70,15 @@ function SyncConflictDialog({
                   onChange={() => setChoices((current) => ({ ...current, [conflict.key]: 'remote' }))}
                 />
                 <span>
-                  <strong>{pending.request.deviceName}</strong>
+                  <strong>Firebase cloud</strong>
                   <code>{formatValue(conflict, conflict.remoteValue)}</code>
                 </span>
               </label>
             </fieldset>
           ))}
         </div>
-        <div className="sync-conflict-actions">
-          <button type="button" disabled={resolving} onClick={() => void sync.cancelIncoming()}>
+        <div className="firebase-conflict-actions">
+          <button type="button" disabled={resolving} onClick={firebase.cancelConflicts}>
             Cancel sync
           </button>
           <button type="button" className="primary" disabled={!complete || resolving} onClick={() => void resolve()}>
@@ -94,8 +90,8 @@ function SyncConflictDialog({
   )
 }
 
-export default function SyncConflictPrompt({ sync }: { sync: SyncManager }) {
-  const pending = sync.pendingIncoming
+export default function SyncConflictPrompt({ firebase }: { firebase: FirebaseSyncManager }) {
+  const pending = firebase.pending
   if (!pending) return null
-  return <SyncConflictDialog key={pending.event.requestId} pending={pending} sync={sync} />
+  return <SyncConflictDialog key={pending.userId} pending={pending} firebase={firebase} />
 }

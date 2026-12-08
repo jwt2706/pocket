@@ -6,7 +6,7 @@ Drag the grip beside a task to change its saved order. Use the **Auto order** bu
 
 ## Android APK
 
-Install Node.js 22+ and Android Studio with an Android SDK (API 24 or newer). On the first setup:
+Install Node.js 24.12+ and Android Studio with an Android SDK (API 24 or newer). On the first setup:
 
 ```sh
 npm install
@@ -56,8 +56,24 @@ npm run tauri:build
 
 Each GitHub release includes the signed Android APK, Linux AppImage, and Debian package.
 
-## Device sync
+## Firebase sync
 
-The native Android and Linux apps can sync items directly between one pair of devices. Open **Settings > Device Sync** on both devices, create an invitation QR code on one, and scan or paste it on the other. Both apps must remain open and connected to the same Tailscale network; use **Sync now** to transfer changes. Non-overlapping field changes merge automatically, while conflicting edits and delete-versus-edit cases ask which version to keep.
+1. In the [Firebase Console](https://console.firebase.google.com/), create a project, add a web app, and copy its config from **Project settings > Your apps**.
+2. Enable **Email/Password** in **Authentication > Sign-in method**, then create a **Cloud Firestore** database.
+3. In Firestore **Rules**, publish rules that limit each account to its own data:
 
-Sync uses the peer's Tailscale IPv4 address and a pairing secret. The apps do not use a central server, and sync is not available in the browser/PWA.
+```javascript
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}
+```
+
+4. On each device, open **Settings > Firebase Sync**, paste the web app config, and select **Save config**. Create a Pocket Firebase account on one device; sign in to that same account on the others.
+5. Select **Sync now** to merge changes with Firestore. Pocket keeps a local copy for offline use; sync is manual, and conflicting edits ask which version to keep.
+
+The web app config is stored on the device and is not a privileged credential. Never enter a service-account key in Pocket. Pocket does not bundle Firebase project credentials.
