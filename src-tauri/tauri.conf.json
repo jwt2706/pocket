@@ -18,7 +18,10 @@
         "minWidth": 720,
         "minHeight": 540
       }
-    ]
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com"
+    }
   },
   "bundle": {
     "active": true,
