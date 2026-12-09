@@ -54,6 +54,7 @@ const TIME_FORMAT_KEY = 'pocket-time-format'
 const QUICK_RESCHEDULE_KEY = 'pocket-quick-reschedule'
 const REMINDERS_ENABLED_KEY = 'pocket-reminders-enabled'
 const VOICE_INPUT_ENABLED_KEY = 'pocket-voice-input-enabled'
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || 'dev'
 const REMINDER_ACTION_TYPE = 'pocket-task-reminder'
 const WEB_REMINDER_HORIZON_MS = 20 * 24 * 60 * 60 * 1000
 
@@ -1201,6 +1202,7 @@ export default function App() {
               <a href="https://github.com/jwt2706/pocket" target="_blank" rel="noreferrer">
                 Pocket on GitHub
               </a>
+              <span>Version {APP_VERSION}</span>
               <span>© {new Date().getFullYear()} jwt2706</span>
             </footer>
           </section>

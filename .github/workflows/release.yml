@@ -81,6 +81,8 @@ jobs:
           echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
 
       - name: Build web app
+        env:
+          VITE_APP_VERSION: ${{ steps.version.outputs.tag }}
         run: npm run build
 
       - name: Sync Capacitor Android project
@@ -123,6 +125,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build Linux desktop packages
+        env:
+          VITE_APP_VERSION: ${{ steps.version.outputs.tag }}
         run: npm run tauri:build -- --config '{"version":"${{ steps.version.outputs.version }}"}'
 
       - name: Create GitHub release
