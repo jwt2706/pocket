@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mergeSnapshots, resolveSyncConflicts } from './syncMerge.ts'
+import { mergeSnapshots, preserveConcurrentLocalChanges, resolveSyncConflicts } from './syncMerge.ts'
 
 const item = (overrides = {}) => ({
   uid: 'item-1',
@@ -87,5 +87,34 @@ test('reports a physical delete versus an edit as a record conflict', () => {
   assert.deepEqual(
     resolveSyncConflicts(result, { [result.conflicts[0].key]: 'remote' }).items,
     [item({ title: 'Remote edit', updatedAt: 2 })]
+  )
+})
+
+test('preserves local edits made while a cloud snapshot is being committed', () => {
+  const initial = item()
+  const editedDuringSync = item({ body: 'Latest local text', updatedAt: 2 })
+  const newlyCreated = item({ uid: 'new-item', title: 'Added during sync' })
+  const syncedItem = item({ title: 'Remote title', body: 'Remote text', updatedAt: 3 })
+  const synced = snapshot([syncedItem])
+
+  const result = preserveConcurrentLocalChanges(
+    synced,
+    snapshot([initial]),
+    snapshot([editedDuringSync, newlyCreated])
+  )
+
+  assert.deepEqual(
+    result.items,
+    [item({ title: 'Remote title', body: 'Latest local text', updatedAt: 3 }), newlyCreated]
+  )
+})
+
+test('preserves local deletions made while a cloud snapshot is being committed', () => {
+  const initial = item()
+  const synced = snapshot([item({ title: 'Remote title', updatedAt: 2 })])
+
+  assert.deepEqual(
+    preserveConcurrentLocalChanges(synced, snapshot([initial]), snapshot()).items,
+    []
   )
 })

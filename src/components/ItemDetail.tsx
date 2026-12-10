@@ -33,10 +33,13 @@ export default function ItemDetail({
   const [closing, setClosing] = useState(false)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
   const [subtaskTitle, setSubtaskTitle] = useState('')
+  const [subtasksHeight, setSubtasksHeight] = useState<number | null>(null)
   const [deleteSubtaskUid, setDeleteSubtaskUid] = useState<string | null>(null)
   const [markdownFocused, setMarkdownFocused] = useState(false)
   const [visibleViewport, setVisibleViewport] = useState<{ height: number; top: number } | null>(null)
   const projectPickerRef = useRef<HTMLDivElement>(null)
+  const subtasksRef = useRef<HTMLElement>(null)
+  const splitterDrag = useRef<{ startY: number; startHeight: number } | null>(null)
   const editorContent = useRef({ uid: item.uid, body: item.body })
   const editorExtensions = useMemo(
     () => [
@@ -147,7 +150,7 @@ export default function ItemDetail({
 
   return (
     <div
-      className={`sheet${closing ? ' closing' : ''}${markdownFocused ? ' markdown-focused' : ''}`}
+      className={`sheet${closing ? ' closing' : ''}${markdownFocused ? ' markdown-focused' : ''}${projectMenuOpen ? ' project-menu-open' : ''}`}
       role="dialog"
       aria-label="Edit item"
       style={
@@ -221,7 +224,15 @@ export default function ItemDetail({
         </div>
       )}
       {isTask && !item.parentId && (
-        <section className="subtasks" aria-label="Subtasks">
+        <section
+          className="subtasks"
+          aria-label="Subtasks"
+          ref={subtasksRef}
+          style={{
+            height: subtasksHeight ?? undefined,
+            maxHeight: subtasksHeight === null ? undefined : 'none',
+          }}
+        >
           <h2>Subtasks</h2>
           <ul>
             {subtasks.map((subtask) => (
@@ -263,6 +274,43 @@ export default function ItemDetail({
             </button>
           </form>
         </section>
+      )}
+      {isTask && !item.parentId && (
+        <div
+          className="editor-splitter"
+          role="separator"
+          aria-label="Resize subtasks and markdown"
+          aria-orientation="horizontal"
+          aria-valuemin={80}
+          aria-valuemax={Math.max(80, Math.round(window.innerHeight * 0.65))}
+          aria-valuenow={Math.round(subtasksHeight ?? 220)}
+          tabIndex={0}
+          onPointerDown={(event) => {
+            splitterDrag.current = {
+              startY: event.clientY,
+              startHeight: subtasksRef.current?.getBoundingClientRect().height ?? 220,
+            }
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }}
+          onPointerMove={(event) => {
+            if (!splitterDrag.current) return
+            const { startY, startHeight } = splitterDrag.current
+            setSubtasksHeight(Math.max(80, Math.min(window.innerHeight * 0.65, startHeight + event.clientY - startY)))
+          }}
+          onPointerUp={() => {
+            splitterDrag.current = null
+          }}
+          onPointerCancel={() => {
+            splitterDrag.current = null
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+            event.preventDefault()
+            const currentHeight = subtasksHeight ?? subtasksRef.current?.getBoundingClientRect().height ?? 220
+            const change = event.key === 'ArrowUp' ? 24 : -24
+            setSubtasksHeight(Math.max(80, Math.min(window.innerHeight * 0.65, currentHeight + change)))
+          }}
+        />
       )}
       <section className="markdown-editor" aria-label="Markdown">
         <div className="markdown-toolbar" role="group" aria-label="Text formatting">

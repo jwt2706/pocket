@@ -184,6 +184,48 @@ export function mergeSnapshots(base: SyncSnapshot, local: SyncSnapshot, remote: 
   }
 }
 
+export function preserveConcurrentLocalChanges(
+  synced: SyncSnapshot,
+  localAtStart: SyncSnapshot,
+  localNow: SyncSnapshot
+): SyncSnapshot {
+  function preserveRecords<T extends SyncRecord>(syncedRecords: T[], initialRecords: T[], currentRecords: T[]): T[] {
+    const initialByUid = new Map(initialRecords.map((record) => [record.uid, record]))
+    const currentByUid = new Map(currentRecords.map((record) => [record.uid, record]))
+    const result = new Map(syncedRecords.map((record) => [record.uid, record]))
+
+    for (const [uid, initial] of initialByUid) {
+      const current = currentByUid.get(uid)
+      if (!current) result.delete(uid)
+      else if (!sameValue(current, initial)) {
+        const merged: Record<string, unknown> = { ...(result.get(uid) ?? current) }
+        const initialValues = initial as unknown as Record<string, unknown>
+        const currentValues = current as unknown as Record<string, unknown>
+        for (const [field, value] of Object.entries(currentValues)) {
+          if (field !== 'uid' && field !== 'updatedAt' && !sameValue(value, initialValues[field])) {
+            merged[field] = value
+          }
+        }
+        if (typeof merged.updatedAt === 'number') {
+          merged.updatedAt = Math.max(merged.updatedAt, current.updatedAt)
+        }
+        result.set(uid, merged as T)
+      }
+    }
+
+    for (const [uid, current] of currentByUid) {
+      if (!initialByUid.has(uid)) result.set(uid, current)
+    }
+
+    return [...result.values()]
+  }
+
+  return {
+    items: preserveRecords(synced.items, localAtStart.items, localNow.items),
+    lists: preserveRecords(synced.lists, localAtStart.lists, localNow.lists),
+  }
+}
+
 function applyRecordChoice<T extends SyncRecord>(
   records: T[],
   conflict: SyncConflict,

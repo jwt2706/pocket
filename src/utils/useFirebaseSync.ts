@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getFirebaseSyncState, getSyncSnapshot, saveFirebaseSnapshot } from './db'
-import { mergeSnapshots, resolveSyncConflicts, type SyncMerge, type SyncSnapshot } from './syncMerge'
+import {
+  mergeSnapshots,
+  resolveSyncConflicts,
+  type SyncMerge,
+  type SyncSnapshot,
+} from './syncMerge'
 import { FIREBASE_CONFIG_KEY, parseFirebaseConfig } from './firebaseConfig'
 import { getFirebaseErrorMessage } from './firebaseErrors'
 import type { FirebaseOptions } from 'firebase/app'
@@ -20,6 +25,7 @@ export type FirebaseSyncIndicatorState =
 type PendingCloudSync = {
   merge: SyncMerge
   remote: SyncSnapshot
+  local: SyncSnapshot
   userId: string
   config: FirebaseOptions
 }
@@ -145,12 +151,13 @@ export function useFirebaseSync() {
     userId: string,
     activeConfig: FirebaseOptions,
     snapshot: SyncSnapshot,
-    previous: SyncSnapshot
+    previous: SyncSnapshot,
+    localAtStart: SyncSnapshot
   ) => {
     const { writeFirebaseSnapshot } = await import('./firebaseCloud')
     await writeFirebaseSnapshot(activeConfig, userId, snapshot, previous)
     const syncedAt = Date.now()
-    await saveFirebaseSnapshot(`${activeConfig.projectId}:${userId}`, snapshot, syncedAt)
+    await saveFirebaseSnapshot(`${activeConfig.projectId}:${userId}`, snapshot, syncedAt, localAtStart)
     setStatus(`Firebase data synced at ${new Date(syncedAt).toLocaleString()}.`)
   }, [])
 
@@ -182,11 +189,11 @@ export function useFirebaseSync() {
       const base = storedState?.baseline ?? { items: [], lists: [] }
       const merge = mergeSnapshots(base, local, remote)
       if (merge.conflicts.length) {
-        setPending({ merge, remote, userId: activeUser.uid, config: activeConfig })
+        setPending({ merge, remote, local, userId: activeUser.uid, config: activeConfig })
         setStatus('Resolve the cloud conflicts to finish syncing.')
         return false
       }
-      await commitSnapshot(activeUser.uid, activeConfig, merge.snapshot, remote)
+      await commitSnapshot(activeUser.uid, activeConfig, merge.snapshot, remote, local)
       return true
     } catch (error) {
       setSyncError(true)
@@ -265,7 +272,7 @@ export function useFirebaseSync() {
     setSyncError(false)
     try {
       const snapshot = resolveSyncConflicts(pending.merge, choices)
-      await commitSnapshot(pending.userId, pending.config, snapshot, pending.remote)
+      await commitSnapshot(pending.userId, pending.config, snapshot, pending.remote, pending.local)
       setPending(null)
     } catch (error) {
       setSyncError(true)

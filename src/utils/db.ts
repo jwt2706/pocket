@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie'
-import type { SyncSnapshot } from './syncMerge'
+import { preserveConcurrentLocalChanges, type SyncSnapshot } from './syncMerge'
 
 // 0 none, 1 low, 2 medium, 3 high.
 // Export maps this to iCalendar PRIORITY: high = 1, medium = 5, low = 9, none = 0.
@@ -188,17 +188,20 @@ function recordsEqual<T extends Item | List>(a: T[], b: T[]): boolean {
 export async function saveFirebaseSnapshot(
   userId: string,
   snapshot: SyncSnapshot,
-  syncedAt = Date.now()
+  syncedAt = Date.now(),
+  localAtStart: SyncSnapshot = snapshot
 ): Promise<void> {
   await db.transaction('rw', db.items, db.lists, db.firebaseSyncState, async () => {
     const [currentItems, currentLists] = await Promise.all([db.items.toArray(), db.lists.toArray()])
-    if (!recordsEqual(currentItems, snapshot.items)) {
+    const localNow = { items: currentItems, lists: currentLists }
+    const localToSave = preserveConcurrentLocalChanges(snapshot, localAtStart, localNow)
+    if (!recordsEqual(currentItems, localToSave.items)) {
       await db.items.clear()
-      if (snapshot.items.length) await db.items.bulkPut(snapshot.items)
+      if (localToSave.items.length) await db.items.bulkPut(localToSave.items)
     }
-    if (!recordsEqual(currentLists, snapshot.lists)) {
+    if (!recordsEqual(currentLists, localToSave.lists)) {
       await db.lists.clear()
-      if (snapshot.lists.length) await db.lists.bulkPut(snapshot.lists)
+      if (localToSave.lists.length) await db.lists.bulkPut(localToSave.lists)
     }
     await db.firebaseSyncState.put({
       id: userId,
